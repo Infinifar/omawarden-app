@@ -1804,7 +1804,11 @@ export function authenticate(input: AuthActionInput): void {
     return;
   }
   isSubmitting.set(true);
-  const probe = input.kind === "twoFactor" && input.provider === 7 ? keyPoller.pause() : null;
+  // All three use login_password. Even a fresh password retry after Back
+  // can start WebAuthn when the server offers only a security key.
+  const probe = input.kind === "password" || input.kind === "twoFactor" || input.kind === "newDevice"
+    ? keyPoller.pause()
+    : null;
   notify(authProgressMessage(input.kind), "info");
   if (input.kind === "quickUnlock") {
     void OmawardenBridge.quickUnlock(input)

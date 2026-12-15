@@ -26,7 +26,7 @@ Linux (GTK 4) and macOS (AppKit) are supported hosts. The same TSX app is struct
 - **Password generator** with strict length validation and entropy display.
 - **EFF Diceware passphrase generator** with strict word-count validation.
 - **SSH keys**: generate, import, preview, save to the vault or export to `~/.ssh`, plus SSH agent signing-approval prompts.
-- **Polkit Quick Unlock** for re-unlocking a retained session with system authentication (Linux; macOS reports it as unavailable, so the action is hidden).
+- **Quick Unlock** reopens a retained session using system authentication on Linux and macOS.
 - **Clipboard guard** with sensitive-copy handling and automatic clearing after a configurable TTL, through the platform's clipboard provider.
 - **WCAG 2.1 contrast-aware themes**: Tokyo Night Dark and Catppuccin Latte Light.
 
@@ -112,12 +112,14 @@ o.window([[^com\.icyleaf\.omawarden$]], {
 })
 ```
 
-### Polkit Quick Unlock (Linux, optional)
+### Quick Unlock (optional)
 
-Quick Unlock uses Linux Polkit (`pkcheck`) so you can re-unlock a soft-locked
-session with your login password or fingerprint instead of re-entering your
-master password. Polkit is optional — the app runs without it, and Quick Unlock
-is hidden on macOS where Polkit is unavailable.
+Enable Quick Unlock in **Settings → Security** to reopen a soft-locked session
+with system authentication. On macOS, the setting is **Touch ID & macOS Password**.
+A compatible daemon and system authentication are required.
+
+On Linux, Quick Unlock uses Polkit (`pkcheck`). The following installation
+instructions apply to Linux only.
 
 - **AUR (`omawarden-app-git-bin`)**: `polkit` is listed in `optdepends`. The
   `omawarden-bin` dependency already installs the Polkit policy under

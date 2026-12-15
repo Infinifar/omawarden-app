@@ -271,15 +271,22 @@ fn real_authenticate(input: AuthActionInput) -> VaultSnapshotView {
     let auth = auth_manager();
     let mut result = match input.kind {
         AuthKind::Password | AuthKind::TwoFactor | AuthKind::NewDevice => {
-            let code = input.code.trim();
-            let code = if code.is_empty() { None } else { Some(code) };
-            auth.login_password(
-                &input.email,
-                &input.password,
-                code,
-                input.provider.map(|id| id as i32),
-                input.new_device_otp.as_deref(),
-            )
+            if crate::fido2::previous_probe_exited() {
+                let code = input.code.trim();
+                let code = if code.is_empty() { None } else { Some(code) };
+                auth.login_password(
+                    &input.email,
+                    &input.password,
+                    code,
+                    input.provider.map(|id| id as i32),
+                    input.new_device_otp.as_deref(),
+                )
+            } else {
+                omawarden::auth::AuthResult {
+                    error: Some("Security key discovery is still stopping. Try again.".to_string()),
+                    ..Default::default()
+                }
+            }
         }
         AuthKind::ApiKey => auth.login_apikey(&input.client_id, &input.client_secret),
         AuthKind::Unlock => auth.unlock(&input.password),

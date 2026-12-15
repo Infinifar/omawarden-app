@@ -68,7 +68,7 @@ export function createKeyPoller(
   /** Retiring the result alone would still let discovery compete for the HID device. */
   async function pause(): Promise<void> {
     reset("stop");
-    // check() handles probe errors. Either outcome releases the device.
+    // check() handles read errors. Native code guards any delayed process exit.
     await running?.catch(() => undefined);
   }
 

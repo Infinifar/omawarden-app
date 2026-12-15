@@ -89,8 +89,11 @@ pub mod native {
         /// Return true when the terminal launch request has been dispatched.
         pub fn install_missing_dependencies(packages: Vec<String>) -> bool;
 
-        /// Authenticate or unlock the vault (password login, API key login, 2FA, Device OTP, master password unlock, Polkit quick unlock).
+        /// Authenticate or unlock the vault with a password, API key, 2FA or device OTP.
         pub fn authenticate(input: AuthActionInput) -> VaultSnapshotView;
+
+        /// Run the system authentication prompt off the UI thread.
+        pub async fn quick_unlock(input: AuthActionInput) -> VaultSnapshotView;
 
         /// Send two-factor verification email.
         pub fn send_two_factor_email(email: String, password: String) -> ActionOutcomeView;
@@ -356,11 +359,12 @@ engine's `Config`. The daemon and the CLI must never gain a presentation field.
      - Driven by the engine's `twoFactor` phase; the step decides whether the credentials or the challenge is on screen, under the shared header and column.
      - Supports Authenticator App (`0`), Email (`1`, with `"Resend Email"` button), YubiKey OTP (`3`), and FIDO2 WebAuthn Security Key (`7`, showing `fido2Status` and retry button), plus New Device Verification OTP (same step, no provider tabs).
      - The security key card and primary action share one decision. Only `available` permits verification. A failed device check offers `Check Again`. When the selected Linux method needs `fido2-token`, both install buttons use the same lightweight launcher check as the dependency screen. The card owns installation advice, including manual steps for hosts without an eligible terminal.
-     - Passive discovery uses the initial engine result, then checks again two seconds after the last completed read. Hiding the window, leaving the challenge or switching providers retires the current read. Reopening checks once. Only one probe may run at a time. The async bridge bounds each `fido2-token -L` call to two seconds and 64 KiB. Submitting a challenge stops polling and waits for any running probe to release the device before the engine starts the assertion. Polling resumes only if the visible challenge still needs a security key. The engine controls the user-presence timeout.
+     - Passive discovery uses the initial engine result, then checks again two seconds after the last completed read. Hiding the window, leaving the challenge or switching providers retires the current read. Reopening checks once. Only one probe may run at a time. Password, second-factor and new-device submissions pause polling and wait for the current probe. This includes password retries after Back because the engine can start WebAuthn automatically.
+     - Passive `fido2-token -L` discovery has a two-second deadline and a 64 KiB output limit. On timeout, read failure or excess output the app terminates the child and waits up to 250 ms for exit. If exit is still unconfirmed, the app keeps the child handle and checks it before allowing another probe or password login. Polling resumes only if the visible challenge still needs a security key. The engine controls the user-presence timeout.
      - The banner reads the store's `authError`, so a failed code's message is cleared with the step rather than following the user back to the credentials.
    - **Locked / Unlock Mode**:
      - Subtitle `Logged in as <email>`; the server URL is not repeated here.
-     - Master Password input, then **Polkit Quick Unlock (`ADR-0025`)** above `Unlock Vault` when `quickUnlockReady` is true (`OmawardenBridge.authenticate({ kind: "quickUnlock", ... })`), so the cheaper path is reached first.
+     - When `quickUnlockReady` is true, **Quick Unlock** appears above `Unlock Vault`. `OmawardenBridge.quickUnlock` runs asynchronously with Linux Polkit (ADR 0025) or macOS LocalAuthentication (ADR 0043). If system authentication is unavailable, focus returns to the password field.
      - A right-aligned `Log out from account` text button that expands in place into `Confirm Log Out` / `Cancel`.
 3. **`VaultWorkspace` (when `unlocked`)** — a row of two columns: the Navigation Sidebar, and a content column stacking the search row, the category tabs, the two content panes and the footer. Expanded, the sidebar is a full-height fixed column of `NAV_SIDEBAR_WIDTH` (240) and the content column takes the rest; collapsed, the sidebar is not rendered and the content column is the whole window, exactly the layout the app had before it (ADR 0005).
    - **`components/NavSidebar.tsx`** — the standing navigation furniture:
@@ -451,7 +455,7 @@ The card keeps the width it asks for, and the header wraps to fit it: the title 
    - 6 Tabs:
      - **General**: Server URL, Identity URL, Remember Email toggle, Show Website Icons toggle, Remember Last Search toggle, Check for Updates toggle, Download Directory, Max Attachment Size (MB).
      - **Appearance**: Theme Appearance (Dark Tokyo Night / Light Catppuccin Latte, persisted through the UI preferences bridge rather than the engine config) and Text size (a slider from 100% to 400% in 10% steps with a live percentage readout, persisted through the same preferences bridge). The display preferences live on their own tab so the connection form stays a form.
-     - **Security**: Auto-Lock Timeout (minutes), Clipboard Clear Timeout (seconds), Polkit Quick Unlock toggle (`quick_unlock`), SSH Agent toggle (`ssh_agent_enabled`), SSH Agent Confirmation Policy (`first-use`, `always`, `never`), Client mTLS Certificate & Key paths, Lock Now & Log Out actions.
+     - **Security**: Auto-Lock Timeout (minutes), Clipboard Clear Timeout (seconds), Quick Unlock toggle (`quick_unlock`) with the host provider’s label, SSH Agent toggle (`ssh_agent_enabled`), SSH Agent Confirmation Policy (`first-use`, `always`, `never`), Client mTLS Certificate & Key paths, Lock Now & Log Out actions.
      - **Diagnose**: Engine Health check cards (Engine Installed, Server Reachable, the host's keyring and clipboard rows, Memory Locked `mlock`) with a `Refresh` button. The keyring and clipboard rows are named for what the host really uses — "Secret Service Keyring" / `secret-tool` and "Wayland Clipboard" / `wl-copy` on Linux, "macOS Keychain" / Security.framework and "Clipboard" / the pasteboard on macOS — while each row's `ok` flag is the engine's value verbatim. Process memory is read from `/proc/self/statm` on Linux and from `ps -o rss=` on macOS; an unparseable reading yields zero rather than panicking.
      - **Logs**: Sanitized Server URL, Sanitized Log Viewer with All / Errors & Warnings / Info level filters and `"Copy Diagnostic Report"` and `"Refresh Health"` buttons.
      - **About**: App & Engine version, Git commit hash, Build date, Update check button (`checkUpdates(true)`), View Release Notes button, GitHub repository links.
