@@ -28,7 +28,13 @@ use crate::{
 };
 
 const OMARCHY_INSTALL_TERMINAL: &str = "omarchy-launch-floating-terminal-with-presentation";
-const INSTALL_TERMINALS: [&str; 4] = [OMARCHY_INSTALL_TERMINAL, "alacritty", "foot", "kitty"];
+const INSTALL_TERMINALS: &[&str] = &[
+    OMARCHY_INSTALL_TERMINAL,
+    "alacritty",
+    "foot",
+    "kitty",
+    "ghostty",
+];
 
 /// The diagnostics capabilities the bridge exposes.
 pub(crate) trait DiagnosticsEngine {
@@ -161,13 +167,14 @@ fn install_terminals(host: Host) -> impl Iterator<Item = (&'static str, PathBuf)
         && which::which("pacman").is_ok()
         && which::which("sudo").is_ok()
     {
-        INSTALL_TERMINALS.as_slice()
+        INSTALL_TERMINALS
     } else {
         &[]
     };
     candidates.iter().copied().filter_map(|name| {
         let path = which::which(name).ok()?;
-        // The presentation script hands off to these commands after spawn has returned.
+        // Mirror the current Omarchy wrapper. Its exec chain can fail after
+        // spawn has already reported success.
         if name == OMARCHY_INSTALL_TERMINAL
             && ["setsid", "uwsm-app", "xdg-terminal-exec", "bash"]
                 .iter()

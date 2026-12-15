@@ -103,7 +103,8 @@ fn package_installer_uses_an_eligible_terminal() {
         (&["xdg-terminal-exec", "alacritty", "foot"], Some("kitty")),
         (&["setsid"], Some("alacritty")),
         (&["bash"], Some("alacritty")),
-        (&["uwsm-app", "alacritty", "foot", "kitty"], None),
+        (&["uwsm-app", "alacritty", "foot", "kitty"], Some("ghostty")),
+        (&[WRAPPER, "alacritty", "foot", "kitty", "ghostty"], None),
         (&["sudo"], None),
         (&["pacman"], None),
     ];
@@ -115,6 +116,7 @@ fn package_installer_uses_an_eligible_terminal() {
             "alacritty",
             "foot",
             "kitty",
+            "ghostty",
             "sudo",
             "pacman",
             "setsid",
@@ -126,7 +128,7 @@ fn package_installer_uses_an_eligible_terminal() {
                 continue;
             }
             let path = dir.path().join(name);
-            let script = if matches!(name, WRAPPER | "alacritty" | "foot" | "kitty") {
+            let script = if matches!(name, WRAPPER | "alacritty" | "foot" | "kitty" | "ghostty") {
                 TERMINAL
             } else {
                 STUB

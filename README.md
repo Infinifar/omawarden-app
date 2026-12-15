@@ -15,7 +15,7 @@ Linux (GTK 4) and macOS (AppKit) are supported hosts. The same TSX app is struct
 | --- | --- |
 | **`omawarden-cli`** | The Rust cryptographic engine, keyring bridge, SSH agent, and Unix-socket daemon. The engine crate lives in the sibling `omawarden` repository. |
 | **`omawarden-app`** | This repository: the cross-platform `nsh` frontend. `OmawardenBridge` in `src/lib.rs` exposes the engine to the TSX UI through the `omawarden-app/native` native module. |
-| **`omarchy-bitwarden`** | The legacy Quickshell overlay, maintained separately from the app. |
+| **`omarchy-bitwarden-plugin`** | The Omarchy Overlay, a Quickshell client maintained separately from the app. |
 
 `omawarden-app` does **not** shell out to the `omawarden` CLI for authentication or vault operations. The Rust crate is linked and executed in-process, while the daemon runs as a separate `omawarden` process that the app and the Omarchy Overlay share.
 

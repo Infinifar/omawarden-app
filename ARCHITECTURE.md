@@ -6,7 +6,7 @@
 
 1. **`omawarden-engine`** (sibling checkout `../omawarden`): The Rust cryptographic engine, keyring bridge, SSH agent, and Unix socket daemon. The resident `omawarden` binary is the `omawarden-cli` member.
 2. **`omawarden-app`** (this repository): a 100% **TSX + Tailwind + `nsh/base`** UI backed by a thin Rust native module (`#[native_module("omawarden-app/native")]`) that links directly against the `omawarden-engine` crate, renamed to `omawarden` in `Cargo.toml` (`path = "../omawarden/omawarden-engine"`).
-3. **`omarchy-bitwarden`**: The legacy Quickshell overlay, in maintenance mode. Omarchy can launch the standalone app directly.
+3. **`omarchy-bitwarden-plugin`** is the Quickshell-based Omarchy Overlay. Omarchy can also launch the standalone app directly.
 
 ### Toolchain Paths
 - `nsh` binary: `~/.local/share/mise/installs/github-longbridge-nsh/latest/bin/nsh` (version `0.8.1`, installed via `mise`).
