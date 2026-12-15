@@ -108,8 +108,33 @@ test("FIDO2 reuses the initial result until the first polling interval", async (
   expect(app.texts()).toContain("No Security Key Detected");
 });
 
+test("FIDO2 starts polling when a password submission opens the challenge", async () => {
+  const app = await openChallenge({ ...keyChallenge("no_device"), phase: "login" });
+  await app.type("id:login-email", "user@example.com");
+  await app.type("id:login-password", "master-password");
+  await app.press("id:login-submit");
+  await app.wait(100);
+  expect(app.texts()).toContain("No Security Key Detected");
+  setKeyProbe("available");
+  await app.wait(2000);
+  expect(app.texts()).toContain("Security Key Detected");
+});
+
 test("FIDO2 does not offer verification before the first device check", async () => {
   const app = await openChallenge(keyChallenge(null));
   expect(app.enabled("id:twofactor-retry-fido2")).toBe(false);
   expect(app.texts()).not.toContain("Security Key Detected");
+});
+
+test("FIDO2 pauses a due poll before dispatching the assertion", async () => {
+  const app = await openChallenge(keyChallenge("available"));
+  setKeyProbe("no_device");
+  // The next poll would land inside the 50 ms before the native submit.
+  await app.wait(1980);
+  await app.press("id:twofactor-retry-fido2");
+  await app.wait(30);
+  expect(app.texts()).toContain("Waiting for key touch…");
+  expect(app.texts()).not.toContain("No Security Key Detected");
+  await app.wait(100);
+  expect(app.shows("id:vault-workspace")).toBe(true);
 });

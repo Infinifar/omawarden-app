@@ -20,7 +20,8 @@ export function createKeyPoller(
 ) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let revision = 0;
-  let running: number | null = null;
+  let runningRevision = 0;
+  let running: Promise<string> | null = null;
   let queued = false;
 
   function cancelTimer(): void {
@@ -35,19 +36,19 @@ export function createKeyPoller(
   async function check(): Promise<void> {
     cancelTimer();
     if (running !== null) {
-      queued = running !== revision;
+      queued = runningRevision !== revision;
       return;
     }
-    running = revision;
+    runningRevision = revision;
     let status: string;
     try {
-      status = await read();
+      running = read();
+      status = await running;
     } catch {
       status = "other_error";
     }
-    const current = running === revision;
     running = null;
-    if (current) {
+    if (runningRevision === revision) {
       if (status !== "tool_not_found") schedule();
       publish(status);
     } else if (queued) {
@@ -64,5 +65,12 @@ export function createKeyPoller(
     if (mode === "later") schedule();
   }
 
-  return { check, reset };
+  /** Retiring the result alone would still let discovery compete for the HID device. */
+  async function pause(): Promise<void> {
+    reset("stop");
+    // check() handles probe errors. Either outcome releases the device.
+    await running?.catch(() => undefined);
+  }
+
+  return { check, reset, pause };
 }

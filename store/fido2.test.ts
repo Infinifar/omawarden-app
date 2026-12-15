@@ -39,6 +39,42 @@ test("FIDO2 ignores a late result after hiding and checks again on resume", asyn
   expect(statuses).toEqual(["tool_not_found"]);
 });
 
+test("FIDO2 waits for the active probe and drops queued checks before an assertion", async () => {
+  const reads: Array<(status: string) => void> = [];
+  const results: string[] = [];
+  const poller = createKeyPoller(
+    () => new Promise(resolve => reads.push(resolve)),
+    status => results.push(status),
+  );
+  poller.reset("now");
+  poller.reset("now");
+  let ready = false;
+  const paused = poller.pause().then(() => { ready = true; });
+  await Promise.resolve();
+  expect(ready).toBe(false);
+  reads[0]("available");
+  await paused;
+  expect(ready).toBe(true);
+  expect(reads.length).toBe(1);
+  expect(results).toEqual([]);
+  poller.reset("now");
+  expect(reads.length).toBe(2);
+  reads[1]("tool_not_found");
+  await Promise.resolve();
+  expect(results).toEqual(["tool_not_found"]);
+});
+
+test("FIDO2 can proceed with an assertion after a retired probe fails", async () => {
+  const results: string[] = [];
+  const poller = createKeyPoller(
+    async () => { throw new Error("probe failed"); },
+    status => results.push(status),
+  );
+  poller.reset("now");
+  await poller.pause();
+  expect(results).toEqual([]);
+});
+
 test("FIDO2 can retry after a rejected native read", async () => {
   const statuses: string[] = [];
   let calls = 0;

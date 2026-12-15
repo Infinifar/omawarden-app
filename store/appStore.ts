@@ -1689,6 +1689,7 @@ let keyWindowVisible = true;
 
 function keyCheckActive(): boolean {
   return keyWindowVisible &&
+    !isSubmitting() &&
     loginStep() === "secondFactor" &&
     snapshot().phase === "twoFactor" &&
     snapshot().twoFactor !== null &&
@@ -1792,27 +1793,31 @@ export function quickUnlockButtonLabel(): string {
   return OmawardenBridge.quickUnlockButtonLabel();
 }
 
+function endAuthentication(): void {
+  isSubmitting.set(false);
+  // applySnapshot ran with polling suspended. Reuse its device status on retry.
+  if (loginStep() === "secondFactor") syncFido2Ticker(fido2Status() === null);
+}
+
 export function authenticate(input: AuthActionInput): void {
   if (isSubmitting()) {
     return;
   }
   isSubmitting.set(true);
+  const probe = input.kind === "twoFactor" && input.provider === 7 ? keyPoller.pause() : null;
   notify(authProgressMessage(input.kind), "info");
   if (input.kind === "quickUnlock") {
     void OmawardenBridge.quickUnlock(input)
-      .then((next) => {
-        finishAuthentication(next);
-      })
-      .finally(() => {
-        isSubmitting.set(false);
-      });
+      .then(finishAuthentication)
+      .finally(endAuthentication);
     return;
   }
-  defer(() => {
+  defer(async () => {
     try {
+      if (probe) await probe;
       finishAuthentication(OmawardenBridge.authenticate(input));
     } finally {
-      isSubmitting.set(false);
+      endAuthentication();
     }
   });
 }
