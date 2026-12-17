@@ -138,6 +138,58 @@ mod tests {
     }
 
     #[test]
+    fn retiring_probe_blocks_only_logins_that_can_assert() {
+        use crate::{AuthActionInput, AuthKind, OmawardenBridge};
+
+        let _guard = crate::test_state::lock();
+        OmawardenBridge::set_mock_mode(true);
+        let submit = |kind, provider| {
+            OmawardenBridge::authenticate(AuthActionInput {
+                kind,
+                provider,
+                email: "user@example.com".into(),
+                password: "test password".into(),
+                client_id: String::new(),
+                client_secret: String::new(),
+                code: String::new(),
+                remember_email: None,
+                new_device_otp: None,
+            })
+            .is_some()
+        };
+
+        let child = shell("exec /bin/sleep 10")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        *RETIRING.lock().unwrap() = Some(child);
+        let attempts = [
+            (AuthKind::Password, None),
+            (AuthKind::TwoFactor, Some(7)),
+            (AuthKind::TwoFactor, Some(0)),
+            (AuthKind::TwoFactor, Some(1)),
+            (AuthKind::TwoFactor, Some(3)),
+            (AuthKind::NewDevice, Some(0)),
+            (AuthKind::ApiKey, None),
+            (AuthKind::Unlock, None),
+            (AuthKind::QuickUnlock, None),
+        ];
+        let blocked: Vec<_> = attempts
+            .into_iter()
+            .filter(|&(kind, provider)| !submit(kind, provider))
+            .collect();
+        let mut child = RETIRING.lock().unwrap().take().unwrap();
+        child.kill().unwrap();
+        future::block_on(child.status()).unwrap();
+
+        assert_eq!(
+            blocked,
+            [(AuthKind::Password, None), (AuthKind::TwoFactor, Some(7))]
+        );
+        assert!(submit(AuthKind::TwoFactor, Some(7)));
+    }
+
+    #[test]
     fn fido2_defers_reuse_until_a_retiring_child_exits() {
         let mut pending = Some(
             shell("exec /bin/sleep 10")

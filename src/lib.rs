@@ -1343,18 +1343,26 @@ impl OmawardenBridge {
     }
 
     /// Authenticate or unlock the vault (password, API key, 2FA, OTP, master password, quick unlock).
-    pub fn authenticate(mut input: AuthActionInput) -> VaultSnapshotView {
+    /// Returns no snapshot when discovery is still stopping and no login was attempted.
+    pub fn authenticate(mut input: AuthActionInput) -> Option<VaultSnapshotView> {
+        // A password retry can initiate WebAuthn when the key is the sole provider.
+        let may_assert = input.kind == AuthKind::Password
+            || (input.kind == AuthKind::TwoFactor && input.provider == Some(7));
+        if may_assert && !fido2::previous_probe_exited() {
+            return None;
+        }
         // A blank new-device code must reach the engine as `None`; `Some("")`
         // makes it skip the two-factor token and provider entirely, which is
         // what broke FIDO2 assertions after a successful key touch.
         input.new_device_otp = auth::normalize_optional_code(input.new_device_otp);
-        engine::auth().authenticate(input)
+        Some(engine::auth().authenticate(input))
     }
 
     /// Asynchronously triggers **Quick Unlock** off the UI thread so macOS
     /// Touch ID / Password or Linux Polkit prompts never freeze AppKit/GTK.
     pub async fn quick_unlock(mut input: AuthActionInput) -> VaultSnapshotView {
-        input.new_device_otp = auth::normalize_optional_code(input.new_device_otp);
+        // This asynchronous entry point is exclusively for system authentication.
+        input.kind = AuthKind::QuickUnlock;
         if with_mock(|state| state.enabled) {
             return engine::auth().authenticate(input);
         }
@@ -2714,13 +2722,13 @@ mod tests {
             remember_email: Some(true),
             new_device_otp: None,
         };
-        let unlocked = OmawardenBridge::authenticate(input(AuthKind::Password));
+        let unlocked = OmawardenBridge::authenticate(input(AuthKind::Password)).unwrap();
         assert_eq!(unlocked.phase, AppPhase::Unlocked);
         assert!(unlocked.error.is_none());
 
         let locked = OmawardenBridge::lock_or_logout(false);
         assert_eq!(locked.phase, AppPhase::Locked);
-        let unlocked = OmawardenBridge::authenticate(input(AuthKind::QuickUnlock));
+        let unlocked = OmawardenBridge::authenticate(input(AuthKind::QuickUnlock)).unwrap();
         assert_eq!(unlocked.phase, AppPhase::Unlocked);
 
         let logged_out = OmawardenBridge::lock_or_logout(true);
@@ -2746,13 +2754,13 @@ mod tests {
             remember_email: None,
             new_device_otp: None,
         };
-        let challenge = OmawardenBridge::authenticate(input.clone());
+        let challenge = OmawardenBridge::authenticate(input.clone()).unwrap();
         assert_eq!(challenge.phase, AppPhase::TwoFactor);
         assert!(challenge.two_factor.is_some());
 
         input.kind = AuthKind::TwoFactor;
         input.code = "123456".to_string();
-        let unlocked = OmawardenBridge::authenticate(input);
+        let unlocked = OmawardenBridge::authenticate(input).unwrap();
         assert_eq!(unlocked.phase, AppPhase::Unlocked);
     }
 
@@ -2996,7 +3004,8 @@ mod tests {
             provider: Some(7),
             remember_email: None,
             new_device_otp: Some(String::new()),
-        });
+        })
+        .unwrap();
         assert_eq!(unlocked.phase, AppPhase::Unlocked);
         assert!(unlocked.error.is_none());
     }
@@ -3948,7 +3957,8 @@ mod tests {
             provider: None,
             remember_email: None,
             new_device_otp: None,
-        });
+        })
+        .unwrap();
         assert_eq!(failed.phase, AppPhase::Locked);
 
         OmawardenBridge::authenticate(AuthActionInput {
@@ -3961,7 +3971,8 @@ mod tests {
             provider: None,
             remember_email: None,
             new_device_otp: None,
-        });
+        })
+        .unwrap();
         OmawardenBridge::lock_or_logout(false);
 
         let logs = OmawardenBridge::get_settings().diagnostics.logs;

@@ -1,3 +1,19 @@
+export const FIDO2_PROVIDER_ID = 7;
+
+export type Fido2Status = "available" | "no_device" | "tool_not_found" | "other_error";
+
+/** Only a recognized positive result can enable a security key assertion. */
+export function parseFido2Status(value: string): Fido2Status {
+  switch (value) {
+    case "available":
+    case "no_device":
+    case "tool_not_found":
+      return value;
+    default:
+      return "other_error";
+  }
+}
+
 // The pinned engine returns setup prompts in the same string field as auth
 // failures. Only these device hints belong on the live card instead of a banner.
 export function keyPrompt(error: string | null | undefined) {
@@ -16,7 +32,7 @@ export function keyPrompt(error: string | null | undefined) {
  * Let an old subprocess finish before starting the latest requested check. */
 export function createKeyPoller(
   read: () => Promise<string>,
-  publish: (status: string) => void,
+  publish: (status: Fido2Status) => void,
 ) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   let revision = 0;
@@ -40,10 +56,10 @@ export function createKeyPoller(
       return;
     }
     runningRevision = revision;
-    let status: string;
+    let status: Fido2Status;
     try {
       running = read();
-      status = await running;
+      status = parseFido2Status(await running);
     } catch {
       status = "other_error";
     }

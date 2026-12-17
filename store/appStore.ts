@@ -69,7 +69,13 @@ import {
   resetCipherFields,
 } from "./cipherFormFocus";
 import { buildDiagnosticReport } from "./diagnosticReport";
-import { createKeyPoller, keyPrompt } from "./fido2";
+import {
+  createKeyPoller,
+  FIDO2_PROVIDER_ID,
+  type Fido2Status,
+  keyPrompt,
+  parseFido2Status,
+} from "./fido2";
 
 export type ModalKind =
   | "none"
@@ -212,7 +218,7 @@ export const loginStep = signal<"credentials" | "secondFactor">("credentials");
 /** The auth failure the login or unlock form shows above its fields. */
 export const authError = signal<string | null>(null);
 /** The live security-key state, refreshed while the FIDO2 provider is active. */
-export const fido2Status = signal<string | null>(null);
+export const fido2Status = signal<Fido2Status | null>(null);
 export const fido2InstallAvailable = signal(false);
 /** Whether this challenge has already sent its verification email. */
 export const twoFactorEmailSent = signal(false);
@@ -1281,12 +1287,14 @@ function applySnapshot(next: VaultSnapshotView): void {
     isRestoring.set(false);
     isDeleting.set(false);
   }
-  const keyHint = next.phase === "twoFactor" && next.twoFactor?.selectedProvider === 7
-    ? keyPrompt(next.error)
-    : null;
+  const keyHint =
+    next.phase === "twoFactor" && next.twoFactor?.selectedProvider === FIDO2_PROVIDER_ID
+      ? keyPrompt(next.error)
+      : null;
   if (next.twoFactor) {
     selectedProvider.set(next.twoFactor.selectedProvider);
-    fido2Status.set(keyHint ?? next.twoFactor.fido2Status ?? null);
+    const status = next.twoFactor.fido2Status;
+    fido2Status.set(keyHint ?? (status == null ? null : parseFido2Status(status)));
   } else {
     fido2Status.set(null);
   }
@@ -1685,15 +1693,15 @@ const keyPoller = createKeyPoller(
     fido2InstallAvailable.set(status === "tool_not_found" && OmawardenBridge.packageInstallerAvailable());
   },
 );
-let keyWindowVisible = true;
+let mainWindowVisible = true;
 
 function keyCheckActive(): boolean {
-  return keyWindowVisible &&
+  return mainWindowVisible &&
     !isSubmitting() &&
     loginStep() === "secondFactor" &&
     snapshot().phase === "twoFactor" &&
     snapshot().twoFactor !== null &&
-    selectedProvider() === 7 &&
+    selectedProvider() === FIDO2_PROVIDER_ID &&
     !snapshot().twoFactor?.fido2Unsupported;
 }
 
@@ -1712,9 +1720,9 @@ function syncFido2Ticker(checkNow = true): void {
 }
 
 /** Hiding to the tray suspends device discovery only. */
-export function setKeyWindowVisible(visible: boolean): void {
-  if (visible === keyWindowVisible) return;
-  keyWindowVisible = visible;
+export function setMainWindowVisible(visible: boolean): void {
+  if (visible === mainWindowVisible) return;
+  mainWindowVisible = visible;
   syncFido2Ticker();
 }
 
@@ -1804,11 +1812,11 @@ export function authenticate(input: AuthActionInput): void {
     return;
   }
   isSubmitting.set(true);
-  // All three use login_password. Even a fresh password retry after Back
-  // can start WebAuthn when the server offers only a security key.
-  const probe = input.kind === "password" || input.kind === "twoFactor" || input.kind === "newDevice"
-    ? keyPoller.pause()
-    : null;
+  // Only password sign-in (including Back) and a security key can start WebAuthn.
+  const mayAssert =
+    input.kind === "password" ||
+    (input.kind === "twoFactor" && input.provider === FIDO2_PROVIDER_ID);
+  const probe = mayAssert ? keyPoller.pause() : null;
   notify(authProgressMessage(input.kind), "info");
   if (input.kind === "quickUnlock") {
     void OmawardenBridge.quickUnlock(input)
@@ -1819,7 +1827,14 @@ export function authenticate(input: AuthActionInput): void {
   defer(async () => {
     try {
       if (probe) await probe;
-      finishAuthentication(OmawardenBridge.authenticate(input));
+      const next = OmawardenBridge.authenticate(input);
+      if (next === null) {
+        // No submission took place. Keep the active challenge and provider intact.
+        dismissToast();
+        authError.set("Security key discovery is still stopping. Try again.");
+        return;
+      }
+      finishAuthentication(next);
     } finally {
       endAuthentication();
     }

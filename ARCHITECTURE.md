@@ -90,7 +90,8 @@ pub mod native {
         pub fn install_missing_dependencies(packages: Vec<String>) -> bool;
 
         /// Authenticate or unlock the vault with a password, API key, 2FA or device OTP.
-        pub fn authenticate(input: AuthActionInput) -> VaultSnapshotView;
+        /// None means the probe is still stopping and no login was attempted.
+        pub fn authenticate(input: AuthActionInput) -> Option<VaultSnapshotView>;
 
         /// Run the system authentication prompt off the UI thread.
         pub async fn quick_unlock(input: AuthActionInput) -> VaultSnapshotView;
@@ -359,8 +360,8 @@ engine's `Config`. The daemon and the CLI must never gain a presentation field.
      - Driven by the engine's `twoFactor` phase; the step decides whether the credentials or the challenge is on screen, under the shared header and column.
      - Supports Authenticator App (`0`), Email (`1`, with `"Resend Email"` button), YubiKey OTP (`3`), and FIDO2 WebAuthn Security Key (`7`, showing `fido2Status` and retry button), plus New Device Verification OTP (same step, no provider tabs).
      - The security key card and primary action share one decision. Only `available` permits verification. A failed device check offers `Check Again`. When the selected Linux method needs `fido2-token`, both install buttons use the same lightweight launcher check as the dependency screen. The card owns installation advice, including manual steps for hosts without an eligible terminal.
-     - Passive discovery uses the initial engine result, then checks again two seconds after the last completed read. Hiding the window, leaving the challenge or switching providers retires the current read. Reopening checks once. Only one probe may run at a time. Password, second-factor and new-device submissions pause polling and wait for the current probe. This includes password retries after Back because the engine can start WebAuthn automatically.
-     - Passive `fido2-token -L` discovery has a two-second deadline and a 64 KiB output limit. On timeout, read failure or excess output the app terminates the child and waits up to 250 ms for exit. If exit is still unconfirmed, the app keeps the child handle and checks it before allowing another probe or password login. Polling resumes only if the visible challenge still needs a security key. The engine controls the user-presence timeout.
+     - Passive discovery uses the initial engine result, then checks again two seconds after the last completed read. Hiding the window, leaving the challenge or switching providers retires the current read. Reopening checks once. Only one probe may run at a time. Only password sign-in and a security key submission wait for a running probe. A password retry after Back can start WebAuthn automatically. Authenticator, Email, YubiKey OTP and New Device Verification proceed without waiting.
+     - Passive `fido2-token -L` discovery has a two-second deadline and a 64 KiB output limit. On timeout, read failure or excess output the app terminates the child and waits up to 250 ms for exit. If exit is still unconfirmed, the app keeps the child handle and checks it before another probe or a sign-in that can start WebAuthn. If the sign-in cannot start, the bridge returns no snapshot. The form shows a retry message and keeps the current step, provider and challenge. Polling resumes only if the visible challenge still needs a security key. The engine controls the user-presence timeout.
      - The banner reads the store's `authError`, so a failed code's message is cleared with the step rather than following the user back to the credentials.
    - **Locked / Unlock Mode**:
      - Subtitle `Logged in as <email>`; the server URL is not repeated here.

@@ -189,7 +189,7 @@ export function installTray(): void {
   effect(() => {
     const win = mainWindow();
     const visible = isWindowVisible(win);
-    if (win) untracked(() => store.setKeyWindowVisible(visible));
+    if (win) untracked(() => store.setMainWindowVisible(visible));
     Tray.set(
       buildTrayOptions(
         {
