@@ -21,6 +21,7 @@ import {
   twoFactorCode,
   unlockPassword,
 } from "../store/authForm";
+import { FIDO2_PROVIDER_ID } from "../store/fido2";
 import { isOfficialServer } from "../store/IconPolicy";
 import { tint, textOnTint } from "../theme/palette";
 import { actionID, ActionButton, focusOutline, SmallButton, useAction } from "./ui";
@@ -520,6 +521,7 @@ const securityKey = computed<{
   title: string;
   description: string;
   primary: string;
+  tone: "normal" | "warning";
   action?: "verify" | "install";
   retry?: boolean;
 }>(() => {
@@ -527,6 +529,7 @@ const securityKey = computed<{
   if (unsupported) {
     return {
       title: "Security Keys Unavailable",
+      tone: "normal",
       description: unsupported,
       primary: "Security Keys Unavailable",
     };
@@ -536,6 +539,7 @@ const securityKey = computed<{
       const install = store.fido2InstallAvailable();
       return {
         title: "libfido2 not installed",
+        tone: "warning",
         description: install
           ? "Install libfido2 to use a security key."
           : "Install the package that provides fido2-token, then choose Check Again.",
@@ -547,6 +551,7 @@ const securityKey = computed<{
     case "no_device":
       return {
         title: "No Security Key Detected",
+        tone: "normal",
         description: "Insert your USB security key. It will be detected automatically.",
         primary: "Insert Security Key to Verify",
         retry: true,
@@ -554,6 +559,7 @@ const securityKey = computed<{
     case "available":
       return {
         title: "Security Key Detected",
+        tone: "normal",
         description: store.isSubmitting()
           ? "Waiting for security key touch…"
           : "Click 'Verify with Security Key' and touch your key.",
@@ -563,12 +569,14 @@ const securityKey = computed<{
     case null:
       return {
         title: "Checking for Security Keys…",
+        tone: "normal",
         description: "Looking for a connected security key.",
         primary: "Checking…",
       };
     default:
       return {
         title: "Could Not Check Security Key",
+        tone: "warning",
         description: "Check the device connection and permissions, then try again.",
         primary: "Security Key Unavailable",
         retry: true,
@@ -583,7 +591,7 @@ const securityKey = computed<{
  */
 function SecondFactorForm() {
   const submitting = store.isSubmitting;
-  const fido2 = () => store.selectedProvider() === 7;
+  const fido2 = () => store.selectedProvider() === FIDO2_PROVIDER_ID;
   const primaryLabel = () =>
     fido2() ? securityKey().primary : submitting() ? "Verifying…" : "Verify";
   const primaryDisabled = () => submitting() || (fido2() && !securityKey().action);
@@ -673,7 +681,7 @@ function submitTwoFactor(): void {
     return;
   }
   const provider = store.selectedProvider();
-  const fido2 = provider === 7;
+  const fido2 = provider === FIDO2_PROVIDER_ID;
   store.authenticate({
     kind: challenge.newDevice ? "newDevice" : "twoFactor",
     email: store.snapshot().email || email(),
@@ -691,7 +699,7 @@ function submitTwoFactor(): void {
 
 function providerTabLabel(id: number): string {
   switch (id) {
-    case 7:
+    case FIDO2_PROVIDER_ID:
       return "Security Key";
     case 1:
       return "Email";
@@ -728,7 +736,7 @@ function TwoFactorSection() {
   const provider = () => store.selectedProvider();
   const active = () => providers().find((entry) => entry.id === provider()) ?? providers()[0];
   const isEmail = () => active()?.id === 1;
-  const isFido2 = () => active()?.id === 7;
+  const isFido2 = () => active()?.id === FIDO2_PROVIDER_ID;
   const newDevice = () => challenge()?.newDevice === true;
   const code = () => (newDevice() ? newDeviceOtp() : twoFactorCode());
   const setCode = (value: string) => {
@@ -803,7 +811,7 @@ function TwoFactorSection() {
 /** The plugin's security-key status card, with its install command when missing. */
 function Fido2Card() {
   const palette = store.palette;
-  const warning = () => !securityKey().action && securityKey().retry;
+  const warning = () => securityKey().tone === "warning";
   const accent = () => warning() ? palette().warning : palette().menu.selectedText;
 
   return (
@@ -818,7 +826,11 @@ function Fido2Card() {
       }}
     >
       <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 10 }}>
-        <Icon name={warning() ? "zap" : "key"} size={18} color={accent()} />
+        {warning() ? (
+          <Icon testID="twofactor-fido2-warning" name="zap" size={18} color={accent()} />
+        ) : (
+          <Icon testID="twofactor-fido2-key" name="key" size={18} color={accent()} />
+        )}
         <View style={{ flex: 1, gap: 4 }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
             <Text

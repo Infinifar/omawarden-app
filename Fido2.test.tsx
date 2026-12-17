@@ -138,3 +138,24 @@ test("FIDO2 pauses a due poll before dispatching the assertion", async () => {
   await app.wait(100);
   expect(app.shows("id:vault-workspace")).toBe(true);
 });
+
+test("FIDO2 warns about missing tools regardless of installation availability", async () => {
+  for (const canInstall of [true, false]) {
+    const app = await openChallenge(keyChallenge("tool_not_found", canInstall));
+    expect(app.shows("id:twofactor-fido2-warning")).toBe(true);
+    expect(app.enabled("id:twofactor-retry-fido2")).toBe(canInstall);
+  }
+});
+
+test("FIDO2 shows a key for an empty reader and a warning for a failed check", async () => {
+  const app = await openChallenge(keyChallenge("no_device"));
+  expect(app.shows("id:twofactor-fido2-key")).toBe(true);
+  setKeyProbe("other_error");
+  await app.press("id:twofactor-check-fido2");
+  await app.wait(100);
+  expect(app.shows("id:twofactor-fido2-warning")).toBe(true);
+  setKeyProbe("available");
+  await app.press("id:twofactor-check-fido2");
+  await app.wait(100);
+  expect(app.shows("id:twofactor-fido2-key")).toBe(true);
+});
