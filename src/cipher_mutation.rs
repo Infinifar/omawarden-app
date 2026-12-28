@@ -396,6 +396,11 @@ fn real_mutate(input: CipherMutationInput, id: Option<String>) -> CipherMutation
     };
     let response = crate::daemon(payload);
     let outcome = map_mutation_response(response, id.as_deref());
+    if outcome.ok
+        && let Some(cipher_id) = outcome.id.as_deref()
+    {
+        crate::vault::refresh_cached_item(cipher_id);
+    }
     log_rejection(&outcome);
     outcome
 }

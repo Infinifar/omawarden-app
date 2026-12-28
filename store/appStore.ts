@@ -1321,6 +1321,13 @@ function applySnapshot(next: VaultSnapshotView): void {
   if (currentLayer() !== previousLayer) {
     clearActionFocus();
   }
+  // A snapshot replaces the rows and the engine's cached items (sync, a reload
+  // after a mutation). The open inspector is its own signal, so refresh it for
+  // the selected row; otherwise the editor keeps reading the pre-sync fields
+  // until the user selects the item again.
+  if (next.phase === "unlocked" && vaultView() === "active" && inspector() !== null) {
+    refreshInspector();
+  }
 }
 
 function currentFilter(): VaultFilterInput {

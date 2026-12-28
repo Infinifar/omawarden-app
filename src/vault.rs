@@ -311,6 +311,9 @@ fn mock_sync(state: &mut MockState, filter: VaultFilterInput) -> VaultSnapshotVi
             );
         }
         None => {
+            if let Some(items) = state.sync_items.take() {
+                state.items = items;
+            }
             state.last_sync = Some(chrono::Local::now().format("%Y-%m-%d %H:%M").to_string());
             state.error = None;
             state.record_log(LogLevel::Info, "app:vault", "vault sync requested");
@@ -500,6 +503,57 @@ pub(crate) fn clear_cached_vault() {
         }
         *guard = None;
     }
+}
+
+/// Re-reads one cipher from the daemon into the in-process cache.
+///
+/// A successful mutation changes the daemon's copy immediately, but
+/// [`CachedVault`] is otherwise only rebuilt by a snapshot (boot, unlock, sync).
+/// Without this refresh `inspect_cipher` keeps serving the pre-mutation item
+/// from the cache, so reopening the editor shows stale fields and a consecutive
+/// edit can overwrite what the first one saved.
+pub(crate) fn refresh_cached_item(cipher_id: &str) {
+    let response = daemon(json!({ "action": "get_item", "query": cipher_id, "touch": false }));
+    let Some(response) = response else {
+        return;
+    };
+    if response.get("ok").and_then(Value::as_bool) != Some(true) {
+        return;
+    }
+    let Some(item) = response
+        .get("item")
+        .cloned()
+        .and_then(|value| serde_json::from_value::<VaultItem>(value).ok())
+    else {
+        return;
+    };
+    let reprompt = response
+        .get("item")
+        .and_then(|item| item.get("reprompt"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u32;
+    let row = row_from_item(&item, reprompt);
+    let Ok(mut guard) = cached_vault().lock() else {
+        return;
+    };
+    let Some(cached) = guard.as_mut() else {
+        return;
+    };
+    if let Some(existing) = cached.items.iter_mut().find(|entry| entry.id == cipher_id) {
+        scrub_vault_item(existing);
+        *existing = item;
+    } else {
+        cached.items.push(item);
+    }
+    if let Some(existing_row) = cached.rows.iter_mut().find(|entry| entry.id == cipher_id) {
+        for uri in &mut existing_row.uris {
+            scrub_string(uri);
+        }
+        *existing_row = row;
+    } else {
+        cached.rows.push(row);
+    }
+    cached.reprompts.insert(cipher_id.to_string(), reprompt);
 }
 
 /// Builds an unlocked snapshot from the in-memory cache, carrying `error` when
