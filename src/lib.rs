@@ -3180,6 +3180,7 @@ mod tests {
         // Create a login.
         let created = OmawardenBridge::mutate_cipher(
             CipherMutationInput {
+                expected_revision: None,
                 cipher_type: "login".to_string(),
                 name: Some("GitLab".to_string()),
                 username: Some("dev".to_string()),
@@ -3208,6 +3209,7 @@ mod tests {
         let id = created.id.clone().expect("created id");
         let edited = OmawardenBridge::mutate_cipher(
             CipherMutationInput {
+                expected_revision: None,
                 cipher_type: "login".to_string(),
                 name: Some("GitLab Cloud".to_string()),
                 username: None,
@@ -3488,6 +3490,7 @@ mod tests {
 
         let edit = OmawardenBridge::mutate_cipher(
             CipherMutationInput {
+                expected_revision: None,
                 cipher_type: "login".to_string(),
                 name: Some("Renamed".to_string()),
                 username: None,
@@ -3516,6 +3519,299 @@ mod tests {
             .any(|item| item.id == "1" && item.title == "Old GitHub")));
     }
 
+    const BEFORE_EDIT: &str = "2026-12-27T00:00:00Z";
+    const AFTER_EDIT: &str = "2026-12-28T00:00:00Z";
+
+    fn versioned_login(revision: &str, uris: &[&str]) -> Value {
+        let uris: Vec<_> = uris
+            .iter()
+            .map(|uri| json!({"uri": uri, "match": null}))
+            .collect();
+        json!({
+            "id": "id-1",
+            "name": "Example Login",
+            "type": 1,
+            "type_name": "Login",
+            "sub_title": "user@example.com",
+            "favorite": false,
+            "search_text": "example login",
+            "updated_at": revision,
+            "edit": true,
+            "view_password": true,
+            "login": {"username": "user@example.com", "uris": uris}
+        })
+    }
+
+    fn add_url_draft() -> CipherMutationInput {
+        CipherMutationInput {
+            expected_revision: None,
+            cipher_type: "login".to_string(),
+            name: Some("Example Login".to_string()),
+            username: None,
+            password: None,
+            totp: None,
+            notes: None,
+            uris: Some(
+                ["https://a.example.com", "https://b.example.com"]
+                    .into_iter()
+                    .map(|uri| LoginUriInput {
+                        uri: uri.to_string(),
+                        match_rule: None,
+                    })
+                    .collect(),
+            ),
+            folder_id: None,
+            favorite: None,
+            card: None,
+            identity: None,
+            fields: None,
+            remove_fields: None,
+        }
+    }
+
+    fn save_test_read(action: &Value, current: &Value) -> Option<Value> {
+        match action["action"].as_str()? {
+            "ping" => Some(json!({"ok": true, "version": "test"})),
+            "status" => Some(json!({
+                "is_unlocked": true,
+                "has_session": true,
+                "user_email": "user@example.com",
+                "server_url": "https://vault.example.com"
+            })),
+            "list" => Some(json!([current])),
+            "ssh_agent_pending" => Some(json!({"prompts": []})),
+            _ => None,
+        }
+    }
+
+    fn saved_url_receipt(outcome: &str) -> Value {
+        json!({
+            "ok": true,
+            "outcome": outcome,
+            "item": {"id": "id-1", "revisionDate": AFTER_EDIT}
+        })
+    }
+
+    fn assert_stale_login_is_unavailable() {
+        let inspector = OmawardenBridge::inspect_cipher("id-1".to_string(), reveal_none());
+        assert!(
+            inspector.error.is_some(),
+            "a stale login must be visibly unavailable, got {:?}",
+            inspector.uris
+        );
+        assert!(inspector.uris.is_empty() && !inspector.can_edit);
+    }
+
+    #[test]
+    fn saved_needs_sync_does_not_read_or_expose_the_stale_login() {
+        let _guard = crate::test_state::lock();
+        let old = versioned_login(BEFORE_EDIT, &["https://a.example.com"]);
+        let current = std::rc::Rc::new(std::cell::RefCell::new(old));
+        let daemon_item = current.clone();
+        let read_count = std::rc::Rc::new(std::cell::Cell::new(0));
+        let reads = read_count.clone();
+        let write_count = std::rc::Rc::new(std::cell::Cell::new(0));
+        let writes = write_count.clone();
+        let _seam = crate::daemon::test_seam::set(move |action| match action["action"].as_str() {
+            Some("cipher_update") => {
+                writes.set(writes.get() + 1);
+                Some(saved_url_receipt("saved_needs_sync"))
+            }
+            Some("get_item") => {
+                reads.set(reads.get() + 1);
+                Some(json!({"ok": true, "item": *daemon_item.borrow()}))
+            }
+            _ => save_test_read(&action, &daemon_item.borrow()),
+        });
+
+        let snapshot = OmawardenBridge::query_vault(VaultFilterInput::default());
+        assert_eq!(snapshot.items[0].uris, vec!["https://a.example.com"]);
+        let outcome = OmawardenBridge::mutate_cipher(add_url_draft(), Some("id-1".to_string()));
+        assert!(outcome.ok, "the server already saved the write");
+        assert_eq!(outcome.outcome, "saved_needs_sync");
+        assert_eq!(read_count.get(), 0, "the daemon's item cache is stale");
+        assert_stale_login_is_unavailable();
+
+        let second = OmawardenBridge::mutate_cipher(add_url_draft(), Some("id-1".to_string()));
+        assert!(!second.ok, "another write needs a refreshed baseline");
+        assert_eq!(write_count.get(), 1, "never retry a confirmed save");
+
+        crate::vault::snapshot_after_sync(VaultFilterInput::default());
+        assert_stale_login_is_unavailable();
+
+        *current.borrow_mut() = versioned_login(
+            AFTER_EDIT,
+            &["https://a.example.com", "https://b.example.com"],
+        );
+        crate::vault::real_snapshot(VaultFilterInput::default());
+        assert_stale_login_is_unavailable();
+
+        crate::vault::snapshot_after_sync(VaultFilterInput::default());
+        let recovered = OmawardenBridge::inspect_cipher("id-1".to_string(), reveal_none());
+        assert!(recovered.error.is_none() && recovered.can_edit);
+        assert_eq!(
+            recovered
+                .uris
+                .iter()
+                .map(|uri| uri.uri.as_str())
+                .collect::<Vec<_>>(),
+            ["https://a.example.com", "https://b.example.com"]
+        );
+    }
+
+    #[test]
+    fn unconfirmed_read_after_save_leaves_the_edited_login_unavailable() {
+        let old = versioned_login(BEFORE_EDIT, &["https://a.example.com"]);
+        let wrong_item = {
+            let mut item = versioned_login(AFTER_EDIT, &["https://b.example.com"]);
+            item["id"] = json!("different-login");
+            item
+        };
+        for (case, reply) in [
+            ("disconnected", None),
+            (
+                "rejected",
+                Some(json!({"ok": false, "error": "item not available"})),
+            ),
+            (
+                "malformed",
+                Some(json!({"ok": true, "item": {"id": "id-1"}})),
+            ),
+            ("wrong item", Some(json!({"ok": true, "item": wrong_item}))),
+            ("older revision", Some(json!({"ok": true, "item": old}))),
+        ] {
+            let _guard = crate::test_state::lock();
+            let old = old.clone();
+            let _seam =
+                crate::daemon::test_seam::set(move |action| match action["action"].as_str() {
+                    Some("cipher_update") => Some(saved_url_receipt("saved")),
+                    Some("get_item") => reply.clone(),
+                    _ => save_test_read(&action, &old),
+                });
+            OmawardenBridge::query_vault(VaultFilterInput::default());
+            let outcome = OmawardenBridge::mutate_cipher(add_url_draft(), Some("id-1".to_string()));
+            assert!(outcome.ok, "{case}: server save was confirmed");
+            assert_eq!(outcome.outcome, "saved_needs_sync", "{case}");
+            assert_stale_login_is_unavailable();
+        }
+    }
+
+    #[test]
+    fn rejected_save_preserves_the_current_cached_login() {
+        let _guard = crate::test_state::lock();
+        let old = versioned_login(BEFORE_EDIT, &["https://a.example.com"]);
+        let _seam = crate::daemon::test_seam::set(move |action| match action["action"].as_str() {
+            Some("cipher_update") => Some(json!({
+                "ok": false,
+                "outcome": "rejected",
+                "error": "The server rejected the update."
+            })),
+            Some("get_item") => panic!("rejected saves have no receipt to refresh"),
+            _ => save_test_read(&action, &old),
+        });
+        OmawardenBridge::query_vault(VaultFilterInput::default());
+        let outcome = OmawardenBridge::mutate_cipher(add_url_draft(), Some("id-1".to_string()));
+        assert!(!outcome.ok);
+        let inspector = OmawardenBridge::inspect_cipher("id-1".to_string(), reveal_none());
+        assert!(inspector.error.is_none());
+        assert_eq!(inspector.uris[0].uri, "https://a.example.com");
+    }
+
+    #[test]
+    fn legacy_daemon_checks_the_draft_revision_before_replacing_urls() {
+        for (current_revision, should_save) in [(BEFORE_EDIT, true), (AFTER_EDIT, false)] {
+            let _guard = crate::test_state::lock();
+            let old = versioned_login(BEFORE_EDIT, &["https://a.example.com"]);
+            let current_uris: &[&str] = if should_save {
+                &["https://a.example.com"]
+            } else {
+                &["https://a.example.com", "https://remote.example.com"]
+            };
+            let current = versioned_login(current_revision, current_uris);
+            let updated = versioned_login(
+                AFTER_EDIT,
+                &["https://a.example.com", "https://b.example.com"],
+            );
+            let requests = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Value>::new()));
+            let received = requests.clone();
+            let _seam =
+                crate::daemon::test_seam::set(move |action| match action["action"].as_str() {
+                    Some("cipher_update") => {
+                        received.borrow_mut().push(action);
+                        Some(saved_url_receipt("saved"))
+                    }
+                    Some("get_item") => {
+                        assert_eq!(action["touch"], false, "preflight must not reset idle time");
+                        let item = if received.borrow().is_empty() {
+                            &current
+                        } else {
+                            &updated
+                        };
+                        Some(json!({"ok": true, "item": item}))
+                    }
+                    _ => save_test_read(&action, &old),
+                });
+            OmawardenBridge::query_vault(VaultFilterInput::default());
+            let mut draft = add_url_draft();
+            draft.expected_revision = Some(BEFORE_EDIT.to_string());
+            let outcome = OmawardenBridge::mutate_cipher(draft, Some("id-1".to_string()));
+            assert_eq!(outcome.ok, should_save, "{:?}", outcome.error);
+            let requests = requests.borrow();
+            if should_save {
+                assert_eq!(requests.len(), 1);
+                assert!(
+                    !requests[0]
+                        .as_object()
+                        .unwrap()
+                        .contains_key("expected_revision")
+                );
+                assert_eq!(outcome.outcome, "saved");
+            } else {
+                assert!(requests.is_empty(), "an outdated draft must never be sent");
+                assert_eq!(outcome.outcome, "conflict");
+            }
+        }
+    }
+
+    #[test]
+    fn capable_daemon_receives_the_revision_the_editor_started_from() {
+        let _guard = crate::test_state::lock();
+        let current = versioned_login(
+            AFTER_EDIT,
+            &["https://a.example.com", "https://remote.example.com"],
+        );
+        let requests = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Value>::new()));
+        let received = requests.clone();
+        let _seam = crate::daemon::test_seam::set(move |action| match action["action"].as_str() {
+            Some("ping") => Some(json!({
+                "ok": true,
+                "version": "test",
+                "capabilities": ["cipher_update_expected_revision"]
+            })),
+            Some("cipher_update") => {
+                received.borrow_mut().push(action);
+                Some(json!({
+                    "ok": false,
+                    "outcome": "conflict",
+                    "error": "This item changed since editing began."
+                }))
+            }
+            Some("get_item") => panic!("with a capable daemon the write checks the revision"),
+            _ => save_test_read(&action, &current),
+        });
+        OmawardenBridge::query_vault(VaultFilterInput::default());
+        let mut draft = add_url_draft();
+        draft.expected_revision = Some(BEFORE_EDIT.to_string());
+        let outcome = OmawardenBridge::mutate_cipher(draft, Some("id-1".to_string()));
+        assert!(!outcome.ok);
+        assert_eq!(outcome.outcome, "conflict");
+        let requests = requests.borrow();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0]["mutation"]["expected_revision"], BEFORE_EDIT);
+        assert_eq!(requests[0]["mutation"]["id"], "id-1");
+        assert!(requests[0].get("id").is_none());
+    }
+
     #[test]
     fn real_mutation_refreshes_the_cached_inspector_for_consecutive_edits() {
         let _guard = crate::test_state::lock();
@@ -3527,6 +3823,7 @@ mod tests {
             "sub_title": "octocat",
             "favorite": false,
             "search_text": "github",
+            "updated_at": BEFORE_EDIT,
             "login": {
                 "username": "octocat",
                 "password": "hunter2",
@@ -3560,6 +3857,7 @@ mod tests {
                     seam_updates.borrow_mut().push(action.clone());
                     let uris = action.get("uris").cloned().unwrap_or_else(|| json!([]));
                     let mut item = seam_current.borrow_mut();
+                    item["updated_at"] = json!(AFTER_EDIT);
                     if let Some(login) = item.get_mut("login").and_then(Value::as_object_mut) {
                         login.insert("uris".to_string(), uris);
                     }
@@ -3569,7 +3867,7 @@ mod tests {
                         "item": {
                             "id": "id-1",
                             "name": action.get("name").and_then(Value::as_str).unwrap_or("GitHub"),
-                            "revisionDate": "2026-12-28T00:00:00Z"
+                            "revisionDate": AFTER_EDIT
                         }
                     }))
                 }
@@ -3588,6 +3886,7 @@ mod tests {
         };
         let first = OmawardenBridge::mutate_cipher(
             CipherMutationInput {
+                expected_revision: None,
                 cipher_type: "login".to_string(),
                 name: Some("GitHub".to_string()),
                 username: None,
@@ -3635,6 +3934,7 @@ mod tests {
             .collect();
         let second = OmawardenBridge::mutate_cipher(
             CipherMutationInput {
+                expected_revision: None,
                 cipher_type: "login".to_string(),
                 name: Some("GitHub".to_string()),
                 username: None,
@@ -3688,6 +3988,7 @@ mod tests {
         // A create lands in the live items, but `query` still serves the cache.
         let created = OmawardenBridge::mutate_cipher(
             CipherMutationInput {
+                expected_revision: None,
                 cipher_type: "login".to_string(),
                 name: Some("GitLab".to_string()),
                 username: None,
@@ -3712,6 +4013,7 @@ mod tests {
         // A favorite flip is hidden until a sync refreshes the cache too.
         OmawardenBridge::mutate_cipher(
             CipherMutationInput {
+                expected_revision: None,
                 cipher_type: "login".to_string(),
                 name: Some("GitHub".to_string()),
                 username: None,
@@ -3756,6 +4058,7 @@ mod tests {
         })));
         let outcome = OmawardenBridge::mutate_cipher(
             CipherMutationInput {
+                expected_revision: None,
                 cipher_type: "login".to_string(),
                 name: Some("  ".to_string()),
                 username: None,

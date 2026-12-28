@@ -284,6 +284,9 @@ fn mock_totp(state: &mut MockState, cipher_id: String) -> TotpLiveView {
 
 /// Reads the item from the cache, the loaded Trash, or the daemon.
 fn real_inspect(cipher_id: String, reveal: RevealStateInput) -> InspectorView {
+    if vault::item_needs_sync(&cipher_id) {
+        return empty_inspector(&cipher_id, vault::ITEM_NEEDS_SYNC.to_string());
+    }
     if let Ok(guard) = vault::cached_vault().lock() {
         if let Some(cached) = guard.as_ref() {
             if let Some(item) = cached.item(&cipher_id) {

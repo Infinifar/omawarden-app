@@ -3412,6 +3412,10 @@ export function openCipherEdit(): void {
     return;
   }
   const detail = inspector();
+  if (!detail || detail.id !== cipher.id || detail.error) {
+    notify(detail?.error ?? "Could not load this item for editing.", "error");
+    return;
+  }
   const cipherType: AuthorableCipherType =
     cipher.category === "secureNote"
       ? "note"
@@ -3423,7 +3427,8 @@ export function openCipherEdit(): void {
   openCipherEditor(
     {
       cipherType,
-      name: cipher.title,
+      expectedRevision: detail.metadata.updatedAt,
+      name: detail.title,
       username: cipherType === "login" ? (detail?.username ?? null) : null,
       password: null,
       totp: null,
@@ -3436,7 +3441,7 @@ export function openCipherEdit(): void {
             }))
           : null,
       folderId: cipher.folderId ?? (cipher.folder ? (engineFolders().find((f) => f.name === cipher.folder)?.id ?? cipher.folder) : null),
-      favorite: cipher.favorite,
+      favorite: detail.favorite,
       card:
         cipherType === "card"
           ? {
@@ -3536,7 +3541,11 @@ export function submitCipherForm(input: CipherMutationInput, id: string | null):
         );
         keepSelectionOn(id);
       }
-      notify(outcome.outcome || (id ? "Item saved." : "Item created."), "success");
+      if (outcome.outcome === "saved_needs_sync") {
+        notify("Saved on the server. Sync the vault before editing this item again.", "info");
+      } else {
+        notify(outcome.outcome || (id ? "Item saved." : "Item created."), "success");
+      }
       refreshInspector();
     } else {
       notify(outcome.error ?? "Could not save the item.", "error");
@@ -3724,6 +3733,7 @@ function editPayload(input: CipherMutationInput): CipherMutationInput {
   const payload: CipherMutationInput = {
     cipherType: input.cipherType,
     name: input.name,
+    expectedRevision: cipherFormBaseline()?.expectedRevision,
   };
   const target = payload as unknown as Record<string, unknown>;
   const source = input as unknown as Record<string, unknown>;
