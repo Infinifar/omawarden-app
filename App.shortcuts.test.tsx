@@ -545,6 +545,44 @@ test("pressing Enter after clicking a vault item copies its primary secret", asy
 });
 
 
+test("Lock Vault explains the master password requirement when Quick Unlock is enabled", async () => {
+  const app = await openMock({
+    phase: "unlocked",
+    items: [LOGIN_ITEM],
+    settings: { quickUnlock: true },
+  });
+
+  expect(app.accessibility("id:lock-vault")?.label).toBe(
+    "Lock (Ctrl+L). Your master password will be required to unlock it.",
+  );
+  await app.hover("id:lock-vault");
+  await app.wait(600);
+  expect(app.texts()).toContain(
+    "Lock Vault — Your master password will be required to unlock it.",
+  );
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:action-palette-modal");
+  expect(app.texts()).toContain(
+    "Clear the session — your master password will be required to unlock it",
+  );
+  await app.press("id:action-palette-close");
+});
+
+
+test("Lock Vault keeps the plain wording when Quick Unlock is disabled", async () => {
+  const app = await openMock({
+    phase: "unlocked",
+    items: [LOGIN_ITEM],
+    settings: { quickUnlock: false },
+  });
+
+  expect(app.accessibility("id:lock-vault")?.label).toBe("Lock (Ctrl+L)");
+  await app.keyboard.press("mod+k");
+  await app.waitFor("id:action-palette-modal");
+  expect(app.texts()).toContain("Clear the session and lock the vault");
+});
+
+
 test("vault workspace keeps typing isolated from modals, Inspector Form, and inline folder form", async () => {
   const app = await openMockAt(1440, 960, {
     phase: "unlocked",

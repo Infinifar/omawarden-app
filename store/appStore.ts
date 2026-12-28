@@ -189,6 +189,8 @@ export const daemonCandidates = signal<DaemonCandidateView[]>([]);
 export const inspector = signal<InspectorView | null>(null);
 export const settings = signal<SettingsSnapshotView | null>(null);
 export const settingsDraft = signal<SettingsUpdateInput>({});
+/** Whether **Quick Unlock** is enabled in the saved settings. */
+export const quickUnlockEnabled = computed<boolean>(() => settings()?.config.quickUnlock === true);
 export const updateStatus = signal<UpdateStatusView | null>(null);
 export const sshPreview = signal<SshKeyPreviewView | null>(null);
 /** The daemon's reason for a failed SSH save, shown inside the modal. */
