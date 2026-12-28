@@ -370,6 +370,9 @@ pub(crate) struct MockState {
     list_cache: Option<Vec<MockItem>>,
     /// Whether `configure_mock_state` should seed `list_cache` from the items.
     stale_list_cache: bool,
+    /// Items the next successful sync replaces the vault with, modelling a
+    /// change that arrived on the server.
+    sync_items: Option<Vec<MockItem>>,
     /// Optional reduced daemon capability list for testing older-daemon branches.
     pub(crate) capabilities: Option<Vec<String>>,
     /// Real folders seeded by tests (each carrying an engine folder id).
@@ -452,6 +455,7 @@ impl Default for MockState {
             logs: Vec::new(),
             list_cache: None,
             stale_list_cache: false,
+            sync_items: None,
             capabilities: None,
             folders: Vec::new(),
             organizations: Vec::new(),
@@ -1016,6 +1020,9 @@ fn configure_mock_from_json(state: &mut MockState, value: &Value) {
     }
     if let Some(items) = value.get("items").and_then(|v| v.as_array()) {
         state.items = items.iter().map(MockItem::from_json).collect();
+    }
+    if let Some(items) = value.get("syncItems").and_then(|v| v.as_array()) {
+        state.sync_items = Some(items.iter().map(MockItem::from_json).collect());
     }
     if let Some(settings) = value.get("settings") {
         let mock = &mut state.settings;
@@ -3507,6 +3514,164 @@ mod tests {
             .items
             .iter()
             .any(|item| item.id == "1" && item.title == "Old GitHub")));
+    }
+
+    #[test]
+    fn real_mutation_refreshes_the_cached_inspector_for_consecutive_edits() {
+        let _guard = crate::test_state::lock();
+        let item = json!({
+            "id": "id-1",
+            "name": "GitHub",
+            "type": 1,
+            "type_name": "Login",
+            "sub_title": "octocat",
+            "favorite": false,
+            "search_text": "github",
+            "login": {
+                "username": "octocat",
+                "password": "hunter2",
+                "uris": [{"uri": "https://a.example.com", "match": null}]
+            }
+        });
+        let current = std::rc::Rc::new(std::cell::RefCell::new(item));
+        let updates = std::rc::Rc::new(std::cell::RefCell::new(Vec::<Value>::new()));
+        let seam_current = current.clone();
+        let seam_updates = updates.clone();
+        let _seam = crate::daemon::test_seam::set(move |action: Value| {
+            let name = action
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            match name {
+                "ping" => Some(json!({
+                    "ok": true,
+                    "version": "test",
+                    "quick_unlock": false
+                })),
+                "status" => Some(json!({
+                    "is_unlocked": true,
+                    "has_session": true,
+                    "user_email": "user@example.com",
+                    "server_url": "https://vault.example.com"
+                })),
+                "list" => Some(json!([seam_current.borrow().clone()])),
+                "ssh_agent_pending" => Some(json!({"prompts": []})),
+                "cipher_update" => {
+                    seam_updates.borrow_mut().push(action.clone());
+                    let uris = action.get("uris").cloned().unwrap_or_else(|| json!([]));
+                    let mut item = seam_current.borrow_mut();
+                    if let Some(login) = item.get_mut("login").and_then(Value::as_object_mut) {
+                        login.insert("uris".to_string(), uris);
+                    }
+                    Some(json!({
+                        "ok": true,
+                        "outcome": "saved",
+                        "item": {
+                            "id": "id-1",
+                            "name": action.get("name").and_then(Value::as_str).unwrap_or("GitHub"),
+                            "revisionDate": "2026-12-28T00:00:00Z"
+                        }
+                    }))
+                }
+                "get_item" => Some(json!({"ok": true, "item": seam_current.borrow().clone()})),
+                _ => None,
+            }
+        });
+
+        // Populate the in-process cache from the daemon's list, as boot does.
+        let snapshot = OmawardenBridge::query_vault(VaultFilterInput::default());
+        assert_eq!(snapshot.items[0].uris, vec!["https://a.example.com"]);
+
+        let uri = |value: &str| LoginUriInput {
+            uri: value.to_string(),
+            match_rule: None,
+        };
+        let first = OmawardenBridge::mutate_cipher(
+            CipherMutationInput {
+                cipher_type: "login".to_string(),
+                name: Some("GitHub".to_string()),
+                username: None,
+                password: None,
+                totp: None,
+                notes: None,
+                uris: Some(vec![
+                    uri("https://a.example.com"),
+                    uri("https://b.example.com"),
+                ]),
+                folder_id: None,
+                favorite: None,
+                card: None,
+                identity: None,
+                fields: None,
+                remove_fields: None,
+            },
+            Some("id-1".to_string()),
+        );
+        assert!(first.ok, "{:?}", first.error);
+
+        // Reopening the editor without a sync reads the inspector from the
+        // cache; it must already show the URL that was just saved.
+        let inspected = OmawardenBridge::inspect_cipher("id-1".to_string(), reveal_none());
+        let shown: Vec<&str> = inspected
+            .uris
+            .iter()
+            .map(|entry| entry.uri.as_str())
+            .collect();
+        assert_eq!(
+            shown,
+            vec!["https://a.example.com", "https://b.example.com"],
+            "the editor must reopen with the URL that was just saved"
+        );
+
+        // A second edit starts from that list, so the payload keeps every URL.
+        let second_uris: Vec<LoginUriInput> = inspected
+            .uris
+            .iter()
+            .map(|entry| LoginUriInput {
+                uri: entry.uri.clone(),
+                match_rule: entry.match_rule,
+            })
+            .chain(std::iter::once(uri("https://c.example.com")))
+            .collect();
+        let second = OmawardenBridge::mutate_cipher(
+            CipherMutationInput {
+                cipher_type: "login".to_string(),
+                name: Some("GitHub".to_string()),
+                username: None,
+                password: None,
+                totp: None,
+                notes: None,
+                uris: Some(second_uris),
+                folder_id: None,
+                favorite: None,
+                card: None,
+                identity: None,
+                fields: None,
+                remove_fields: None,
+            },
+            Some("id-1".to_string()),
+        );
+        assert!(second.ok, "{:?}", second.error);
+        let sent: Vec<String> = updates
+            .borrow()
+            .last()
+            .expect("second cipher_update")
+            .get("uris")
+            .and_then(Value::as_array)
+            .expect("uris array")
+            .iter()
+            .filter_map(|entry| entry.get("uri").and_then(Value::as_str))
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            sent,
+            vec![
+                "https://a.example.com".to_string(),
+                "https://b.example.com".to_string(),
+                "https://c.example.com".to_string(),
+            ],
+            "a consecutive edit must preserve every previously saved URL"
+        );
     }
 
     #[test]

@@ -384,6 +384,44 @@ test("the edit form lets every website be edited, added, removed, or cleared wit
 });
 
 
+test("syncing refreshes the selected item's editor", async () => {
+  const app = await openMock({
+    phase: "unlocked",
+    items: [
+      {
+        id: "login1",
+        title: "GitHub",
+        category: "login",
+        username: "octocat",
+        uris: ["https://a.example.com"],
+      },
+    ],
+    syncItems: [
+      {
+        id: "login1",
+        title: "GitHub",
+        category: "login",
+        username: "octocat",
+        uris: ["https://a.example.com", "https://b.example.com"],
+      },
+    ],
+  });
+
+  await app.press("id:cipher-row-login1");
+  expect(app.texts()).toContain("https://a.example.com");
+
+  await app.press("id:sync-vault");
+  await app.waitFor("text:Vault synchronized.");
+
+  // The selected item stays open across the sync, so the editor must read the
+  // refreshed inspector instead of the pre-sync copy.
+  await app.press("id:edit-cipher");
+  await app.waitFor("id:inspector-form");
+  expect(app.shows("id:inspector-form-uri-1")).toBe(true);
+  expect(app.value("id:inspector-form-uri-1")).toBe("https://b.example.com");
+});
+
+
 test("editing another field leaves the untouched password alone", async () => {
   // A manual clock keeps the daemon and TOTP tickers from rebuilding the
   // inspector between the save and the reveal. On the system clock a tick can
