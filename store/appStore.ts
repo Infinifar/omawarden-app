@@ -1231,6 +1231,8 @@ export function cycleCipherFormFocus(delta: number): void {
 // ---------------------------------------------------------------------------
 
 let lastFilterKey = "";
+// Queued saves are scoped to one unlocked vault session.
+let vaultSessionGeneration = 0;
 
 function filterKey(next: VaultSnapshotView): string {
   return JSON.stringify([
@@ -1269,6 +1271,19 @@ function applySnapshot(next: VaultSnapshotView): void {
     resetVisibleLimit();
   }
   const previousLayer = currentLayer();
+  const previous = snapshot();
+  if (
+    previous.phase === "unlocked" &&
+    (next.phase !== "unlocked" ||
+      next.email !== previous.email ||
+      next.serverUrl !== previous.serverUrl ||
+      next.identityUrl !== previous.identityUrl)
+  ) {
+    vaultSessionGeneration += 1;
+    if (cipherForm() !== null) {
+      closeCipherEditor();
+    }
+  }
   snapshot.set(next);
   rawItems.set(next.allItems ?? next.items);
   search.set(next.search);
@@ -3506,51 +3521,62 @@ export function openCipherEdit(): void {
 
 /** Submits the create/edit form through the daemon. */
 export function submitCipherForm(input: CipherMutationInput, id: string | null): void {
-  if (isSubmitting()) {
+  if (isSubmitting() || phase() !== "unlocked") {
     return;
   }
+  // The deferred call belongs to the form and vault that the user submitted.
+  // A category or row change can open another draft before this runs.
+  const baseline = cipherFormBaseline();
+  const sessionGeneration = vaultSessionGeneration;
+  const payload = id === null ? attachCreateCustomFields(input) : editPayload(input);
   isSubmitting.set(true);
   cipherFormOutcome.set(null);
   notify(id ? "Saving item…" : "Creating item…", "info");
   defer(() => {
-    const payload =
-      id === null ? attachCreateCustomFields(input) : editPayload(input);
-    const outcome: CipherMutationOutcomeView = OmawardenBridge.mutateCipher(payload, id);
-    cipherFormOutcome.set(outcome);
-    if (outcome.ok) {
+    try {
+      if (sessionGeneration !== vaultSessionGeneration) return;
+      const outcome: CipherMutationOutcomeView = OmawardenBridge.mutateCipher(payload, id);
+      const ownsEditor = cipherFormBaseline() === baseline;
+      if (ownsEditor) {
+        cipherFormOutcome.set(outcome);
+      }
+      if (!outcome.ok) {
+        notify(outcome.error ?? "Could not save the item.", "error");
+        return;
+      }
       // Apply the receipt to the cached list instead of re-reading the vault:
       // the daemon's cached `list` may still hold the pre-save rows, so a query
       // here would drop the change until the next sync.
       const receiptId = outcome.id;
-      // Leave form view before the list moves: the selection is a navigation,
-      // and a saved draft is not one the discard strip should offer to throw
-      // away.
-      closeCipherEditor();
-      if (id === null) {
-        if (receiptId) {
-          rawItems.update((rows) => [...rows, rowFromForm(receiptId, input)]);
-          // A new item should be the one the inspector shows, so the user sees
-          // what they just created without hunting for it.
-          selectLocalRow(receiptId);
-        }
-      } else {
+      const selectedId = ownsEditor ? id : selectedCipher()?.id;
+      if (ownsEditor) {
+        closeCipherEditor();
+      }
+      if (id !== null) {
         rawItems.update((rows) =>
           rows.map((row) =>
             row.id === id ? patchRowFromMutation(row, payload) : row,
           ),
         );
-        keepSelectionOn(id);
+      } else if (receiptId) {
+        rawItems.update((rows) => [...rows, rowFromForm(receiptId, payload)]);
+      }
+      if (ownsEditor && id === null && receiptId) {
+        selectLocalRow(receiptId);
+      } else if (selectedId) {
+        keepSelectionOn(selectedId);
       }
       if (outcome.outcome === "saved_needs_sync") {
         notify("Saved on the server. Sync the vault before editing this item again.", "info");
       } else {
         notify(outcome.outcome || (id ? "Item saved." : "Item created."), "success");
       }
-      refreshInspector();
-    } else {
-      notify(outcome.error ?? "Could not save the item.", "error");
+      if (ownsEditor || (id !== null && inspector()?.id === id)) {
+        refreshInspector();
+      }
+    } finally {
+      isSubmitting.set(false);
     }
-    isSubmitting.set(false);
   });
 }
 
@@ -3828,6 +3854,7 @@ function editPayload(input: CipherMutationInput): CipherMutationInput {
 
 /** Leaves form view without saving. */
 function closeCipherEditor(): void {
+  pendingCipherFormLeave = null;
   cipherForm.set(null);
   cipherFormBaseline.set(null);
   cipherFormId.set(null);

@@ -432,15 +432,19 @@ fn real_mutate(input: CipherMutationInput, id: Option<String>) -> CipherMutation
     }
 
     let mut outcome = match crate::daemon(payload) {
+        // Confirm an edit against the raw success receipt. The shared mapper
+        // can fill in a missing ID for callers that only need a display value.
+        Some(response)
+            if response["ok"].as_bool() == Some(true)
+                && id
+                    .as_deref()
+                    .is_some_and(|id| response["item"]["id"].as_str() != Some(id)) =>
+        {
+            edit_error(id.as_deref(), "unknown", UNCONFIRMED_SAVE)
+        }
         Some(response) => map_mutation_response(Some(response), id.as_deref()),
         None => edit_error(id.as_deref(), "unknown", UNCONFIRMED_SAVE),
     };
-    if outcome.ok
-        && let Some(requested_id) = id.as_deref()
-        && outcome.id.as_deref() != Some(requested_id)
-    {
-        outcome = edit_error(Some(requested_id), "unknown", UNCONFIRMED_SAVE);
-    }
     if outcome.ok
         && let Some(cipher_id) = outcome.id.as_deref()
         && (outcome.outcome == "saved_needs_sync"

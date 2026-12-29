@@ -3770,42 +3770,65 @@ mod tests {
     }
 
     #[test]
-    fn mismatched_update_receipt_requires_sync_for_the_requested_item_only() {
-        let _guard = crate::test_state::lock();
-        let old = versioned_login(BEFORE_EDIT, &["https://a.example.com"]);
-        let mut other = versioned_login(AFTER_EDIT, &["https://other.example.com"]);
-        other["id"] = json!("other-id");
-        let write_count = Rc::new(Cell::new(0));
-        let writes = write_count.clone();
-        let _seam = crate::daemon::test_seam::set(move |action| match action["action"].as_str() {
-            Some("cipher_update") => {
-                assert_eq!(action["id"], "id-1");
-                writes.set(writes.get() + 1);
-                let mut receipt = saved_url_receipt("saved");
-                receipt["item"]["id"] = json!("other-id");
-                Some(receipt)
-            }
-            Some("get_item") => panic!("a mismatched receipt must never cause an item refresh"),
-            Some("list") => Some(json!([old, other])),
-            _ => save_test_read(&action, &old),
-        });
+    fn unconfirmed_update_receipt_id_requires_sync_for_the_requested_item_only() {
+        for (case, receipt_item) in [
+            ("missing item", Value::Null),
+            ("missing ID", json!({"revisionDate": BEFORE_EDIT})),
+            ("numeric ID", json!({"id": 1, "revisionDate": BEFORE_EDIT})),
+            ("empty ID", json!({"id": "", "revisionDate": BEFORE_EDIT})),
+            (
+                "wrong ID",
+                json!({"id": "other-id", "revisionDate": AFTER_EDIT}),
+            ),
+        ] {
+            let _guard = crate::test_state::lock();
+            let old = versioned_login(BEFORE_EDIT, &["https://a.example.com"]);
+            let mut other = versioned_login(AFTER_EDIT, &["https://other.example.com"]);
+            other["id"] = json!("other-id");
+            let write_count = Rc::new(Cell::new(0));
+            let writes = write_count.clone();
+            let read_count = Rc::new(Cell::new(0));
+            let reads = read_count.clone();
+            let _seam =
+                crate::daemon::test_seam::set(move |action| match action["action"].as_str() {
+                    Some("ping") => Some(json!({
+                        "ok": true,
+                        "capabilities": ["cipher_update_expected_revision"]
+                    })),
+                    Some("cipher_update") => {
+                        assert_eq!(action["mutation"]["id"], "id-1");
+                        assert_eq!(action["mutation"]["expected_revision"], BEFORE_EDIT);
+                        writes.set(writes.get() + 1);
+                        Some(json!({"ok": true, "outcome": "saved", "item": receipt_item}))
+                    }
+                    Some("get_item") => {
+                        reads.set(reads.get() + 1);
+                        Some(json!({"ok": true, "item": old}))
+                    }
+                    Some("list") => Some(json!([old, other])),
+                    _ => save_test_read(&action, &old),
+                });
 
-        crate::vault::real_snapshot(VaultFilterInput::default());
-        let result = OmawardenBridge::mutate_cipher(add_url_draft(), Some("id-1".to_string()));
-        assert!(!result.ok);
-        assert_eq!(result.outcome, "unknown");
-        assert_eq!(result.id.as_deref(), Some("id-1"));
-        let retry = OmawardenBridge::mutate_cipher(add_url_draft(), Some("id-1".to_string()));
-        assert!(!retry.ok);
-        assert_eq!(write_count.get(), 1);
-        assert_stale_login_is_unavailable();
-        let other = OmawardenBridge::inspect_cipher("other-id".to_string(), reveal_none());
-        assert!(other.error.is_none() && other.can_edit);
-        assert_eq!(other.uris[0].uri, "https://other.example.com");
+            crate::vault::real_snapshot(VaultFilterInput::default());
+            let mut draft = add_url_draft();
+            draft.expected_revision = Some(BEFORE_EDIT.to_string());
+            let result = OmawardenBridge::mutate_cipher(draft, Some("id-1".to_string()));
+            assert!(!result.ok, "{case}");
+            assert_eq!(result.outcome, "unknown", "{case}");
+            assert_eq!(result.id.as_deref(), Some("id-1"), "{case}");
+            assert_eq!(read_count.get(), 0, "{case}");
+            let retry = OmawardenBridge::mutate_cipher(add_url_draft(), Some("id-1".to_string()));
+            assert!(!retry.ok, "{case}");
+            assert_eq!(write_count.get(), 1, "{case}");
+            assert_stale_login_is_unavailable();
+            let other = OmawardenBridge::inspect_cipher("other-id".to_string(), reveal_none());
+            assert!(other.error.is_none() && other.can_edit, "{case}");
+            assert_eq!(other.uris[0].uri, "https://other.example.com", "{case}");
 
-        crate::vault::snapshot_after_sync(VaultFilterInput::default());
-        let recovered = OmawardenBridge::inspect_cipher("id-1".to_string(), reveal_none());
-        assert!(recovered.error.is_none() && recovered.can_edit);
+            crate::vault::snapshot_after_sync(VaultFilterInput::default());
+            let recovered = OmawardenBridge::inspect_cipher("id-1".to_string(), reveal_none());
+            assert!(recovered.error.is_none() && recovered.can_edit, "{case}");
+        }
     }
 
     #[test]
