@@ -381,6 +381,8 @@ fn build_mutation_payload(input: &CipherMutationInput, id: Option<&str>) -> Resu
 /// receipt. The daemon answers `{"ok": true, "outcome": ..., "item": {...}}`;
 /// a non-ok reply carries its own `error`. `None` means no daemon answered.
 fn real_mutate(input: CipherMutationInput, id: Option<String>) -> CipherMutationOutcomeView {
+    const UNCONFIRMED_SAVE: &str =
+        "The save could not be confirmed. Sync the vault and check the item before trying again.";
     let mut payload = match build_mutation_payload(&input, id.as_deref()) {
         Ok(payload) => payload,
         Err(error) => return edit_error(None, "rejected", &error),
@@ -431,12 +433,14 @@ fn real_mutate(input: CipherMutationInput, id: Option<String>) -> CipherMutation
 
     let mut outcome = match crate::daemon(payload) {
         Some(response) => map_mutation_response(Some(response), id.as_deref()),
-        None => edit_error(
-            id.as_deref(),
-            "unknown",
-            "The save could not be confirmed. Sync the vault and check the item before trying again.",
-        ),
+        None => edit_error(id.as_deref(), "unknown", UNCONFIRMED_SAVE),
     };
+    if outcome.ok
+        && let Some(requested_id) = id.as_deref()
+        && outcome.id.as_deref() != Some(requested_id)
+    {
+        outcome = edit_error(Some(requested_id), "unknown", UNCONFIRMED_SAVE);
+    }
     if outcome.ok
         && let Some(cipher_id) = outcome.id.as_deref()
         && (outcome.outcome == "saved_needs_sync"

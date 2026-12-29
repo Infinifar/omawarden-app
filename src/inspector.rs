@@ -326,8 +326,8 @@ fn real_inspect(cipher_id: String, reveal: RevealStateInput) -> InspectorView {
         .cloned()
         .and_then(|value| serde_json::from_value::<VaultItem>(value).ok())
     {
-        Some(item) => vault_item_inspector(&item, &reveal, reprompt),
-        None => empty_inspector(&cipher_id, "Could not read the vault item.".to_string()),
+        Some(item) if item.id == cipher_id => vault_item_inspector(&item, &reveal, reprompt),
+        _ => empty_inspector(&cipher_id, "Could not read the vault item.".to_string()),
     }
 }
 

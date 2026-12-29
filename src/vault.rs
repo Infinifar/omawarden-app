@@ -459,16 +459,13 @@ fn clear_trash_details() {
     }
 }
 
-/// Ends the session: the active cache and the Trash details both go.
+/// Clears decrypted session data. Pending write receipts survive locking.
 ///
 /// Distinct from [`clear_cached_vault`], which is also the return-from-Trash
 /// refresh and must leave the loaded Trash rows and their details in place.
 pub(crate) fn clear_session_state() {
     clear_cached_vault();
     clear_trash_details();
-    if let Ok(mut pending) = pending_item_refreshes().lock() {
-        pending.clear();
-    }
 }
 
 /// Clears the in-memory cache and scrubs the decrypted secrets out of every
@@ -510,21 +507,61 @@ pub(crate) fn clear_cached_vault() {
 
 pub(crate) const ITEM_NEEDS_SYNC: &str = "Sync the vault before editing this item again.";
 
-/// Items whose last write needs reconciliation, retained across ordinary cache reloads.
-fn pending_item_refreshes() -> &'static Mutex<HashMap<String, Option<String>>> {
-    static PENDING: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
-    PENDING.get_or_init(|| Mutex::new(HashMap::new()))
+/// Reconciliation state for the active credential slot. It holds IDs and
+/// revisions only, so clearing decrypted data must not clear these receipts.
+#[derive(Default)]
+struct PendingItemRefreshes {
+    scope: Option<(String, String)>,
+    revisions: HashMap<String, Option<String>>,
+}
+
+fn pending_item_refreshes() -> &'static Mutex<PendingItemRefreshes> {
+    static PENDING: OnceLock<Mutex<PendingItemRefreshes>> = OnceLock::new();
+    PENDING.get_or_init(Mutex::default)
+}
+
+/// Only trust a positively identified credential slot. An offline daemon or
+/// a failed status read says nothing about whether the account changed.
+fn observe_credential_scope(status: &Value) {
+    let field = |name: &str| {
+        status
+            .get(name)
+            .and_then(Value::as_str)
+            .filter(|v| !v.is_empty())
+    };
+    if status.get("ok").and_then(Value::as_bool) != Some(true) {
+        return;
+    }
+    if let (Some(server), Some(credential_id)) = (field("server_url"), field("credential_id"))
+        && let Ok(mut pending) = pending_item_refreshes().lock()
+    {
+        if let Some((active_server, active_credential)) = &pending.scope {
+            if active_server == server && active_credential == credential_id {
+                return;
+            }
+            pending.revisions.clear();
+        }
+        pending.scope = Some((server.to_string(), credential_id.to_string()));
+    }
+}
+
+pub(crate) fn clear_pending_item_refreshes() {
+    if let Ok(mut pending) = pending_item_refreshes().lock() {
+        *pending = PendingItemRefreshes::default();
+    }
 }
 
 pub(crate) fn item_needs_sync(cipher_id: &str) -> bool {
     pending_item_refreshes()
         .lock()
-        .map_or(true, |pending| pending.contains_key(cipher_id))
+        .map_or(true, |pending| pending.revisions.contains_key(cipher_id))
 }
 
 pub(crate) fn require_item_sync(cipher_id: &str, saved_revision: Option<String>) {
     if let Ok(mut pending) = pending_item_refreshes().lock() {
-        pending.insert(cipher_id.to_string(), saved_revision);
+        pending
+            .revisions
+            .insert(cipher_id.to_string(), saved_revision);
     }
 }
 
@@ -552,11 +589,11 @@ pub(crate) fn snapshot_after_sync(filter: VaultFilterInput) -> VaultSnapshotView
     let snapshot = real_snapshot(filter);
     if snapshot.phase == AppPhase::Unlocked
         && let Ok(mut pending) = pending_item_refreshes().lock()
-        && !pending.is_empty()
+        && !pending.revisions.is_empty()
         && let Ok(cache) = cached_vault().lock()
         && let Some(cache) = cache.as_ref()
     {
-        pending.retain(|id, revision| {
+        pending.revisions.retain(|id, revision| {
             !cache.item(id).is_some_and(|item| {
                 revision
                     .as_deref()
@@ -638,6 +675,7 @@ pub(crate) fn real_snapshot(filter: VaultFilterInput) -> VaultSnapshotView {
     let config = load_config();
     let ping = daemon(json!({ "action": "ping", "touch": false }));
     let status = daemon(json!({ "action": "status", "touch": false })).unwrap_or(Value::Null);
+    observe_credential_scope(&status);
     let unlocked = status
         .get("is_unlocked")
         .and_then(|value| value.as_bool())
