@@ -112,6 +112,22 @@ o.window([[^com\.icyleaf\.omawarden$]], {
 })
 ```
 
+### Tray & window CLI flags
+
+A packaged single-instance build accepts window-control flags on `Omawarden`:
+
+- `Omawarden --toggle` — hides the main window to the tray when visible, or brings it forward when hidden (cold-starts normally if not running).
+- `Omawarden --show` — always brings the main window forward without hiding it.
+- `Omawarden --hide` — hides the main window to the tray (exits immediately if not running).
+- `Omawarden --tray` — starts the app hidden in the tray (or hides it if already running).
+
+In `~/.config/hypr/hyprland.conf` (or Omarchy's autostart/bindings):
+
+```ini
+exec-once = Omawarden --tray
+bind = SUPER SHIFT, P, exec, Omawarden --toggle
+```
+
 ### Quick Unlock (optional)
 
 Enable Quick Unlock in **Settings → Security** to reopen a soft-locked session
