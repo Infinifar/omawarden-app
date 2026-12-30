@@ -200,6 +200,28 @@ OUT=dist mise run package
 The app icon is declared in `nsh.json` (`"icon": "assets/icon.svg"`), so packaging uses
 `assets/icon.svg` by default; `--icon` overrides it for a one-off package.
 
+### Omarchy theme-aware icon
+
+An Omarchy icon template is included at
+[`packaging/omarchy/com.icyleaf.omawarden.svg.tpl`](packaging/omarchy/com.icyleaf.omawarden.svg.tpl).
+It preserves all eight vector layers of `assets/icon.svg` and maps them to
+Omarchy's semantic icon palette variables (`icon_contrast`, `icon_shadow`,
+`icon_main`, `icon_main_end`, `icon_ink`, `icon_edge`, and `icon_paper`).
+
+To enable theme-aware recoloring in Omarchy, copy the template into your active
+icon set (for example `papercraft`) and redraw icons:
+
+```sh
+mkdir -p ~/.config/omarchy/icons/papercraft
+cp packaging/omarchy/com.icyleaf.omawarden.svg.tpl ~/.config/omarchy/icons/papercraft/
+omarchy-theme-set-icons
+```
+
+Omarchy will render `com.icyleaf.omawarden.svg` using the active theme's
+palette and link it into `~/.local/share/icons/hicolor/scalable/apps/`. When
+using the `original` icon set or removing the template, the launcher falls back
+to Omawarden's packaged icon automatically.
+
 ### Before pushing
 
 [`scripts/check_ci.sh`](scripts/check_ci.sh) runs every check from
@@ -353,6 +375,7 @@ open .nsh/out/Omawarden.app        # macOS
 ```text
 App.tsx              app entry and view routing
 assets/icon.svg      packaged app icon (scalable SVG)
+packaging/omarchy/   Omarchy theme-aware SVG icon template
 components/          TSX views, modals, and controls
 store/appStore.ts    signals, actions, and bridge calls
 theme/               Tokyo Night / Catppuccin palettes
