@@ -7,6 +7,7 @@ import {
   bindCloseToTray,
   bindReopen,
   configureWindowTitleBar,
+  handleColdLaunch,
   hideWindow,
   installTray,
   isWindowVisible,
@@ -15,6 +16,7 @@ import {
   toggleWindow,
   type ApplicationWindowSource,
   type ClosePressWindow,
+  type ColdLaunchApp,
   type ReopenSource,
   type TitleBarWindow,
   type TrayWindow,
@@ -345,4 +347,24 @@ test("bindApplicationWindowCommands focuses on standalone reopen and suppresses 
   await tick();
   expect(win.calls).toEqual([]);
   expect(unsubscribed()).toBe(true);
+});
+
+test("handleColdLaunch quits before starting on --hide and starts normally for --toggle, --show, no args, or unknown args", () => {
+  const runCase = (args: readonly string[]) => {
+    const events: string[] = [];
+    const app: ColdLaunchApp = {
+      launch: () => ({ args }),
+      quit: () => events.push("quit"),
+    };
+    const started = handleColdLaunch(app, () => events.push("start"));
+    return { started, events };
+  };
+
+  expect(runCase(["--hide"])).toEqual({ started: false, events: ["quit"] });
+  expect(runCase(["--show", "--hide"])).toEqual({ started: false, events: ["quit"] });
+  expect(runCase(["--toggle"])).toEqual({ started: true, events: ["start"] });
+  expect(runCase(["--show"])).toEqual({ started: true, events: ["start"] });
+  expect(runCase([])).toEqual({ started: true, events: ["start"] });
+  expect(runCase(["--unknown", "value"])).toEqual({ started: true, events: ["start"] });
+  expect(runCase(["--hide", "--toggle"])).toEqual({ started: true, events: ["start"] });
 });

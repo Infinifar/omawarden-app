@@ -52,6 +52,30 @@ export function parseWindowCommand(args: readonly string[]): WindowCommand {
   return command;
 }
 
+/** The part of `Application` used to decide whether a cold launch should exit immediately. */
+export interface ColdLaunchApp {
+  launch(): { args: readonly string[] };
+  quit(): void;
+}
+
+/**
+ * Handles a cold launch before the tray is installed or the root UI is mounted.
+ * Cold-starting with `--hide` quits immediately without mounting or installing
+ * the tray; `--toggle`, `--show`, no arguments, and unknown arguments proceed
+ * by running `onStart`. Returns `true` when the app continues launching.
+ */
+export function handleColdLaunch(
+  app: ColdLaunchApp,
+  onStart: () => void,
+): boolean {
+  if (parseWindowCommand(app.launch().args) === "hide") {
+    app.quit();
+    return false;
+  }
+  onStart();
+  return true;
+}
+
 /** The part of `Application` that delivers OS reopen requests. */
 export interface ReopenSource {
   on(event: "reopen", listener: () => void): () => void;
