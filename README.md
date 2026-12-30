@@ -73,34 +73,40 @@ sudo pacman -S --needed libfido2   # optional, for FIDO2 security keys
 sudo pacman -S --needed polkit     # optional, for Quick Unlock with system authentication
 ```
 
-### Omarchy shortcut
+### Omarchy & Hyprland shortcut
 
 With a packaged build that supports single-instance activation on your
-`PATH`, add this binding to
-`~/.config/hypr/bindings.lua` on an Omarchy release that uses Lua bindings.
-Choose an unused key, or use `o.rebind` to replace the old overlay binding.
-Register the same function with the Keybindings menu so clicking its row
-works like pressing the shortcut.
+`PATH`, `Omawarden` accepts window-control flags:
+
+- `Omawarden --toggle` — hides the main window to the tray when visible, or brings it forward when hidden (cold-starts normally if not running).
+- `Omawarden --show` — always brings the main window forward without hiding it.
+- `Omawarden --hide` — hides the main window to the tray (exits immediately if not running).
+- `Omawarden --tray` — starts the app hidden in the tray (or hides it if already running).
+
+On an Omarchy release that uses Lua bindings (`~/.config/hypr/bindings.lua`),
+choose an unused key (or use `o.rebind` to replace an existing binding) and
+register the function so the Keybindings menu works like pressing the
+shortcut. Use `Omawarden --toggle` to show/hide, or `Omawarden --show` if you
+only want to focus without hiding:
 
 ```lua
-function o.summon_omawarden()
-  local win = hl.get_window([[class:^com\.icyleaf\.omawarden$]])
-  if win then
-    hl.dispatch(hl.dsp.focus({ window = "address:" .. win.address }))
-  else
-    hl.exec_cmd(o.launch("Omawarden"))
-  end
+function o.toggle_omawarden()
+  hl.exec_cmd(o.launch("Omawarden --toggle"))
 end
 
 if o.bind_expressions then
-  o.bind_expressions[o.summon_omawarden] = "o.summon_omawarden"
+  o.bind_expressions[o.toggle_omawarden] = "o.toggle_omawarden"
 end
-o.bind("SUPER + B", "Omawarden", o.summon_omawarden)
+o.bind("SUPER + B", "Omawarden", o.toggle_omawarden)
 ```
 
-The shortcut focuses the Omawarden window by its Hyprland class, including
-when it is on another workspace. If the window is closed, launching the
-packaged app reopens the tray instance or starts a new one.
+In standard `~/.config/hypr/hyprland.conf`, you can autostart hidden in the
+tray and bind the same toggle directly:
+
+```ini
+exec-once = Omawarden --tray
+bind = SUPER SHIFT, P, exec, Omawarden --toggle
+```
 
 For a floating window, add this optional rule to `~/.config/hypr/looknfeel.lua`.
 
@@ -110,22 +116,6 @@ o.window([[^com\.icyleaf\.omawarden$]], {
   center = true,
   size = { 1100, 740 },
 })
-```
-
-### Tray & window CLI flags
-
-A packaged single-instance build accepts window-control flags on `Omawarden`:
-
-- `Omawarden --toggle` — hides the main window to the tray when visible, or brings it forward when hidden (cold-starts normally if not running).
-- `Omawarden --show` — always brings the main window forward without hiding it.
-- `Omawarden --hide` — hides the main window to the tray (exits immediately if not running).
-- `Omawarden --tray` — starts the app hidden in the tray (or hides it if already running).
-
-In `~/.config/hypr/hyprland.conf` (or Omarchy's autostart/bindings):
-
-```ini
-exec-once = Omawarden --tray
-bind = SUPER SHIFT, P, exec, Omawarden --toggle
 ```
 
 ### Quick Unlock (optional)
