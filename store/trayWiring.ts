@@ -27,6 +27,31 @@ export function configureWindowTitleBar(win: TitleBarWindow | null, os: string):
   }
 }
 
+/** Window action requested by a CLI launch or OS reopen. */
+export type WindowCommand = "toggle" | "show" | "hide" | "reopen";
+
+const WINDOW_COMMAND_FLAGS: Record<string, WindowCommand> = {
+  "--toggle": "toggle",
+  "--show": "show",
+  "--hide": "hide",
+};
+
+/**
+ * Parses CLI arguments from a launch into a `WindowCommand`. Unknown arguments
+ * are ignored, multiple valid flags resolve to the last one, and no valid flag
+ * defaults to `"reopen"`.
+ */
+export function parseWindowCommand(args: readonly string[]): WindowCommand {
+  let command: WindowCommand = "reopen";
+  for (const arg of args) {
+    const parsed = WINDOW_COMMAND_FLAGS[arg];
+    if (parsed !== undefined) {
+      command = parsed;
+    }
+  }
+  return command;
+}
+
 /** The part of `Application` that delivers OS reopen requests. */
 export interface ReopenSource {
   on(event: "reopen", listener: () => void): () => void;
@@ -83,6 +108,104 @@ export function toggleWindow(win: TrayWindow, hidden: boolean = hiddenByApp()): 
 export function reopenWindow(win: TrayWindow | null): void {
   hiddenByApp.set(false);
   win?.focus();
+}
+
+/**
+ * Applies a `WindowCommand` to `win`, keeping `"hide"` a safe no-op when
+ * already hidden and `"show"` / `"reopen"` focused without hiding.
+ */
+export function applyWindowCommand(
+  command: WindowCommand,
+  win: TrayWindow | null,
+  hidden: boolean = hiddenByApp(),
+): void {
+  if (!win) {
+    return;
+  }
+  switch (command) {
+    case "toggle":
+      toggleWindow(win, hidden);
+      return;
+    case "hide":
+      if (isWindowVisible(win, hidden)) {
+        hideWindow(win);
+      }
+      return;
+    case "show":
+    case "reopen":
+      reopenWindow(win);
+      return;
+  }
+}
+
+/** The part of `Application` that delivers OS reopen and second-instance requests. */
+export interface ApplicationWindowSource {
+  on(event: "reopen", listener: () => void): () => void;
+  on(event: "secondInstance", listener: (launch: { args: readonly string[] }) => void): () => void;
+}
+
+/**
+ * Coordinates `reopen` and `secondInstance` so explicit CLI window commands
+ * (`--toggle`, `--show`, `--hide`) suppress the paired `reopen` regardless of
+ * event order, while standalone `reopen` or unknown/empty args focus the window.
+ */
+export function bindApplicationWindowCommands(
+  app: ApplicationWindowSource,
+  getWindow: () => TrayWindow | null,
+): () => void {
+  let pendingReopenTimer: ReturnType<typeof setTimeout> | null = null;
+  let suppressReopenTimer: ReturnType<typeof setTimeout> | null = null;
+  let suppressNextReopen = false;
+
+  const clearPendingReopen = () => {
+    if (pendingReopenTimer !== null) {
+      clearTimeout(pendingReopenTimer);
+      pendingReopenTimer = null;
+    }
+  };
+
+  const clearSuppressTimer = () => {
+    if (suppressReopenTimer !== null) {
+      clearTimeout(suppressReopenTimer);
+      suppressReopenTimer = null;
+    }
+  };
+
+  const stopReopen = app.on("reopen", () => {
+    if (suppressNextReopen) {
+      suppressNextReopen = false;
+      clearSuppressTimer();
+      return;
+    }
+    if (pendingReopenTimer === null) {
+      pendingReopenTimer = setTimeout(() => {
+        pendingReopenTimer = null;
+        reopenWindow(getWindow());
+      }, 0);
+    }
+  });
+
+  const stopSecondInstance = app.on("secondInstance", ({ args }) => {
+    const command = parseWindowCommand(args);
+    clearPendingReopen();
+    if (command !== "reopen") {
+      suppressNextReopen = true;
+      clearSuppressTimer();
+      suppressReopenTimer = setTimeout(() => {
+        suppressReopenTimer = null;
+        suppressNextReopen = false;
+      }, 0);
+    }
+    applyWindowCommand(command, getWindow());
+  });
+
+  return () => {
+    clearPendingReopen();
+    clearSuppressTimer();
+    suppressNextReopen = false;
+    stopReopen();
+    stopSecondInstance();
+  };
 }
 
 /**
@@ -159,8 +282,9 @@ export function installTray(): void {
   installed = true;
 
   // Clicking the macOS Dock icon or launching a second instance on Linux
-  // while hidden to the tray fires `reopen`; always bring the window forward.
-  bindReopen(Application, mainWindow);
+  // fires `reopen` (and `secondInstance` with CLI flags on Linux/Windows);
+  // coordinate both so explicit window commands suppress the paired reopen.
+  bindApplicationWindowCommands(Application, mainWindow);
 
   // Own `effect` tracking only `Window.get("main")`: `win.on()` registers its
   // unsubscribe with the enclosing reactive owner, so sharing the tray effect
