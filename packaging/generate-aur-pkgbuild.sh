@@ -8,8 +8,8 @@
 #   DIST_DIR             artifact directory (default: <repo>/dist)
 #   OUT_DIR              where the PKGBUILD goes (default: <DIST_DIR>/aur)
 #   VERSION              app version (default: Cargo.toml)
-#   SHORT_SHA            commit suffix for dev channel (default: git rev-parse --short HEAD)
-#   PKGVER               full pacman version (default: <VERSION>.dev.<SHORT_SHA> or <VERSION>)
+#   DEV_TIMESTAMP        UTC timestamp suffix for dev channel (default: YYYYMMDD.HHMM)
+#   PKGVER               full pacman version (default: <VERSION>.dev.<DEV_TIMESTAMP> or <VERSION>)
 #   GITHUB_REPOSITORY    owner/repo (default: omawarden/omawarden-app)
 #   RELEASE_TAG          release tag (default: `dev` or `v<VERSION>`)
 set -euo pipefail
@@ -29,9 +29,9 @@ case "$CHANNEL" in
   dev)
     PKGNAME="omawarden-app-git-bin"
     PKGDESC="Omawarden desktop app for Bitwarden/Vaultwarden (prebuilt development build)"
-    SHORT_SHA=${SHORT_SHA:-$(git -C "$ROOT_DIR" rev-parse --short HEAD)}
+    DEV_TIMESTAMP=${DEV_TIMESTAMP:-$(date -u +%Y%m%d.%H%M)}
     # Pacman versions cannot contain hyphens, so the dev suffix uses dots.
-    PKGVER=${PKGVER:-"${VERSION}.dev.${SHORT_SHA}"}
+    PKGVER=${PKGVER:-"${VERSION}.dev.${DEV_TIMESTAMP}"}
     RELEASE_TAG=${RELEASE_TAG:-dev}
     ASSET_SUFFIX="${VERSION}-dev"
     SOURCE_PREFIX="omawarden-app"
