@@ -424,8 +424,8 @@ test("unlocking puts the keyboard in the vault search", async () => {
 test("the short window gate takes the keyboard out of the vault search", async () => {
   const app = await openMock({ phase: "unlocked", items: [LOGIN_ITEM] });
 
-  // 600 is below the 620 height floor, so the gate is up; width takes no part.
-  await app.setViewport(800, 600);
+  // 380 is below the 400 height floor, so the gate is up; width takes no part.
+  await app.setViewport(800, 380);
   expect(app.shows("id:short-window-gate")).toBe(true);
   await app.keyboard.press("g");
   expect(app.value("id:vault-search")).toBe("");

@@ -302,12 +302,12 @@ too.
 ## Short Window Gate
 
 The opaque, full-window overlay shown when the window is too short. Only height
-takes part: the floor is a fixed `MIN_WINDOW_HEIGHT` 620, and it does not follow
+takes part: the floor is a fixed `MIN_WINDOW_HEIGHT` 400, and it does not follow
 the text size, so enlarging the text never makes a fitting window "too short".
 It states the required minimum height and a one-line instruction to resize.
 
 Width does not reach the gate. A window narrower than the layout keeps the shell
-at its floor width (900 points) and scrolls sideways, so the user is never
+at its floor width (650 points) and scrolls sideways, so the user is never
 turned away for being narrow. The interface is reachable with Shift + wheel, the
 scrollbar, a trackpad's sideways gesture, or the keyboard, which reveals what it
 focuses (ADR 0006).
@@ -326,7 +326,7 @@ the content scrolls.
 ## Shell Content Width
 
 The width the shell lays its content out at: the window's width, or the
-`MIN_LAYOUT_WIDTH` 900 floor, whichever is larger. A window narrower than the
+`MIN_LAYOUT_WIDTH` 650 floor, whichever is larger. A window narrower than the
 floor scrolls the overflow rather than squeezing the panes below what they need.
 
 _Avoid_: Minimum Window Width, Layout Floor (for the window)
@@ -341,9 +341,9 @@ exclusive), the Trash, and the signed-in account with a settings gear. It is a
 full-height column of its own, so the search row and the category tabs stop at
 its right edge.
 
-Expanded, it costs `NAV_SIDEBAR_WIDTH` 240 points, which is what raises the
-window the workspace lays out at with the sidebar from 900 to
-`NAV_SIDEBAR_MIN_WINDOW_WIDTH` 1140. Below that the workspace renders collapsed
+Expanded, it costs `NAV_SIDEBAR_WIDTH` 240 points, and the workspace keeps it
+expanded down to `NAV_SIDEBAR_MIN_WINDOW_WIDTH` 800 (above the 650
+`MIN_LAYOUT_WIDTH` floor). Below 800 the workspace renders collapsed
 whatever the preference says; the preference is never rewritten, so growing the
 window again restores what the user chose.
 
