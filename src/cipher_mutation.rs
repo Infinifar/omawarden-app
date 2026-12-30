@@ -208,12 +208,10 @@ fn build_mutation_payload(input: &CipherMutationInput, id: Option<&str>) -> Resu
         );
     }
 
-    let name = input
-        .name
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "Cipher name is required.".to_string())?;
+    let name = input.name.as_deref().map(str::trim);
+    if name.is_some_and(str::is_empty) || (id.is_none() && name.is_none()) {
+        return Err("Cipher name is required.".to_string());
+    }
 
     let serialize_uris = |rows: &[crate::LoginUriInput]| -> Vec<Value> {
         rows.iter()
@@ -235,7 +233,6 @@ fn build_mutation_payload(input: &CipherMutationInput, id: Option<&str>) -> Resu
         let mut update = json!({
             "action": "cipher_update",
             "id": id,
-            "name": name,
             "username": input.username.as_deref(),
             "password": input.password.as_deref(),
             "totp": input.totp.as_deref(),
@@ -243,6 +240,9 @@ fn build_mutation_payload(input: &CipherMutationInput, id: Option<&str>) -> Resu
             "folder_id": input.folder_id.as_deref(),
             "favorite": input.favorite,
         });
+        if let Some(name) = name {
+            update["name"] = json!(name);
+        }
         if let Some(uris) = input.uris.as_deref() {
             update["uris"] = Value::Array(serialize_uris(uris));
         }
@@ -453,7 +453,7 @@ fn real_mutate(input: CipherMutationInput, id: Option<String>) -> CipherMutation
                 .as_deref()
                 .is_some_and(|revision| crate::vault::refresh_cached_item(cipher_id, revision)))
     {
-        crate::vault::require_item_sync(cipher_id, outcome.revision_date.clone());
+        crate::vault::require_item_sync(cipher_id, outcome.revision_date.as_deref());
         outcome.outcome = "saved_needs_sync".to_string();
     } else if outcome.outcome == "unknown"
         && let Some(cipher_id) = id.as_deref()
@@ -747,11 +747,7 @@ fn mock_mutate(input: CipherMutationInput, id: Option<String>) -> CipherMutation
             }
         })
     });
-    let name = payload
-        .get("name")
-        .and_then(|value| value.as_str())
-        .unwrap_or("unnamed")
-        .to_string();
+    let name = payload["name"].as_str();
     let username = payload
         .get("username")
         .and_then(|value| value.as_str())
@@ -872,6 +868,7 @@ fn mock_mutate(input: CipherMutationInput, id: Option<String>) -> CipherMutation
                 .any(|item| item.id == item_id && !item.is_active())
         })
     {
+        let name = name.unwrap_or("unnamed");
         return CipherMutationOutcomeView {
             ok: false,
             outcome: String::new(),
@@ -885,15 +882,16 @@ fn mock_mutate(input: CipherMutationInput, id: Option<String>) -> CipherMutation
     }
 
     let item_id_for_state = item_id.clone();
-    let name_for_state = name.clone();
-    let applied = crate::with_mock(|state| {
+    let name = crate::with_mock(|state| {
         if action == "cipher_update" {
             if let Some(item) = state
                 .items
                 .iter_mut()
                 .find(|item| item.id == item_id_for_state)
             {
-                item.title = name_for_state;
+                if let Some(name) = name {
+                    item.title = name.to_string();
+                }
                 if let Some(value) = username {
                     item.username = Some(value);
                 }
@@ -1006,15 +1004,18 @@ fn mock_mutate(input: CipherMutationInput, id: Option<String>) -> CipherMutation
                         item.fields.push(field);
                     }
                 }
+                return Some(item.title.clone());
             }
+            name.map(str::to_string)
         } else {
+            let name = name.unwrap_or("unnamed").to_string();
             let mut item = crate::MockItem::default();
             item.can_edit = true;
             item.can_view_password = true;
             item.can_delete = true;
             item.can_restore = true;
             item.id = item_id_for_state;
-            item.title = name_for_state;
+            item.title = name.clone();
             item.category = match cipher_type_str.as_str() {
                 "note" | "secure_note" | "securenote" => crate::ItemCategory::SecureNote,
                 "card" => crate::ItemCategory::Card,
@@ -1117,10 +1118,10 @@ fn mock_mutate(input: CipherMutationInput, id: Option<String>) -> CipherMutation
                 });
             }
             state.items.push(item);
+            Some(name)
         }
     });
 
-    let _ = applied;
     let receipt = json!({
         "ok": true,
         "outcome": outcome,
@@ -1430,6 +1431,48 @@ mod tests {
         assert!(build_mutation_payload(&input, None).is_err());
         input.name = None;
         assert!(build_mutation_payload(&input, None).is_err());
+    }
+
+    #[test]
+    fn favorite_update_leaves_the_cipher_name_untouched() {
+        let _guard = crate::test_state::lock();
+        let created = mock_mutate(login_input(), None);
+        let id = created.id.expect("created cipher ID");
+
+        let mut input = CipherMutationInput {
+            cipher_type: "login".to_string(),
+            expected_revision: None,
+            name: Some("   ".to_string()),
+            username: None,
+            password: None,
+            totp: None,
+            notes: None,
+            uris: None,
+            folder_id: None,
+            favorite: Some(false),
+            card: None,
+            identity: None,
+            fields: None,
+            remove_fields: None,
+        };
+        assert!(build_mutation_payload(&input, Some(&id)).is_err());
+        input.name = None;
+        let payload = build_mutation_payload(&input, Some(&id)).expect("favorite update");
+        assert!(payload.get("name").is_none());
+        assert_eq!(payload["favorite"], false);
+
+        let saved = mock_mutate(input, Some(id.clone()));
+        assert!(saved.ok);
+        assert_eq!(saved.name, created.name);
+        crate::with_mock(|state| {
+            let item = state
+                .items
+                .iter()
+                .find(|item| item.id == id)
+                .expect("cipher");
+            assert_eq!(Some(&item.title), created.name.as_ref());
+            assert!(!item.favorite);
+        });
     }
 
     #[test]

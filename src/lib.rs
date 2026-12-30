@@ -3671,6 +3671,54 @@ mod tests {
     }
 
     #[test]
+    fn invalid_save_receipt_revision_can_be_reconciled_by_sync() {
+        for outcome in ["saved", "saved_needs_sync"] {
+            for revision in ["", "invalid revision"] {
+                let _guard = crate::test_state::lock();
+                let current = Rc::new(RefCell::new(versioned_login(
+                    BEFORE_EDIT,
+                    &["https://a.example.com"],
+                )));
+                let daemon_item = current.clone();
+                let _seam =
+                    crate::daemon::test_seam::set(move |action| match action["action"].as_str() {
+                        Some("cipher_update") => Some(json!({
+                            "ok": true,
+                            "outcome": outcome,
+                            "item": {"id": "id-1", "revisionDate": revision}
+                        })),
+                        Some("get_item") => {
+                            Some(json!({"ok": true, "item": *daemon_item.borrow()}))
+                        }
+                        _ => save_test_read(&action, &daemon_item.borrow()),
+                    });
+
+                OmawardenBridge::query_vault(VaultFilterInput::default());
+                let saved = OmawardenBridge::mutate_cipher(add_url_draft(), Some("id-1".into()));
+                assert!(saved.ok);
+                assert_eq!(saved.outcome, "saved_needs_sync");
+                assert_stale_login_is_unavailable();
+
+                *current.borrow_mut() = versioned_login(
+                    AFTER_EDIT,
+                    &["https://a.example.com", "https://b.example.com"],
+                );
+                crate::vault::real_snapshot(VaultFilterInput::default());
+                assert_stale_login_is_unavailable();
+
+                crate::vault::snapshot_after_sync(VaultFilterInput::default());
+                let recovered = OmawardenBridge::inspect_cipher("id-1".into(), reveal_none());
+                assert!(
+                    recovered.error.is_none() && recovered.can_edit,
+                    "{outcome} with revisionDate {revision:?}: {recovered:?}"
+                );
+                assert_eq!(recovered.metadata.updated_at, AFTER_EDIT);
+                assert_eq!(recovered.uris[1].uri, "https://b.example.com");
+            }
+        }
+    }
+
+    #[test]
     fn pending_save_survives_lock_and_a_missing_daemon_status() {
         let _guard = crate::test_state::lock();
         let filter = VaultFilterInput::default;

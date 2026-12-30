@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+use chrono::{DateTime, FixedOffset};
 use omawarden::vault::VaultItem;
 use serde_json::{Value, json};
 
@@ -507,12 +508,17 @@ pub(crate) fn clear_cached_vault() {
 
 pub(crate) const ITEM_NEEDS_SYNC: &str = "Sync the vault before editing this item again.";
 
+struct CredentialScope {
+    server_url: String,
+    credential_id: String,
+}
+
 /// Reconciliation state for the active credential slot. It holds IDs and
 /// revisions only, so clearing decrypted data must not clear these receipts.
 #[derive(Default)]
 struct PendingItemRefreshes {
-    scope: Option<(String, String)>,
-    revisions: HashMap<String, Option<String>>,
+    scope: Option<CredentialScope>,
+    revisions: HashMap<String, Option<DateTime<FixedOffset>>>,
 }
 
 fn pending_item_refreshes() -> &'static Mutex<PendingItemRefreshes> {
@@ -532,16 +538,19 @@ fn observe_credential_scope(status: &Value) {
     if status.get("ok").and_then(Value::as_bool) != Some(true) {
         return;
     }
-    if let (Some(server), Some(credential_id)) = (field("server_url"), field("credential_id"))
+    if let (Some(server_url), Some(credential_id)) = (field("server_url"), field("credential_id"))
         && let Ok(mut pending) = pending_item_refreshes().lock()
     {
-        if let Some((active_server, active_credential)) = &pending.scope {
-            if active_server == server && active_credential == credential_id {
+        if let Some(scope) = &pending.scope {
+            if scope.server_url == server_url && scope.credential_id == credential_id {
                 return;
             }
             pending.revisions.clear();
         }
-        pending.scope = Some((server.to_string(), credential_id.to_string()));
+        pending.scope = Some(CredentialScope {
+            server_url: server_url.to_string(),
+            credential_id: credential_id.to_string(),
+        });
     }
 }
 
@@ -557,30 +566,18 @@ pub(crate) fn item_needs_sync(cipher_id: &str) -> bool {
         .map_or(true, |pending| pending.revisions.contains_key(cipher_id))
 }
 
-pub(crate) fn require_item_sync(cipher_id: &str, saved_revision: Option<String>) {
+pub(crate) fn require_item_sync(cipher_id: &str, saved_revision: Option<&str>) {
+    let revision = saved_revision.and_then(|revision| DateTime::parse_from_rfc3339(revision).ok());
     if let Ok(mut pending) = pending_item_refreshes().lock() {
-        pending
-            .revisions
-            .insert(cipher_id.to_string(), saved_revision);
+        pending.revisions.insert(cipher_id.to_string(), revision);
     }
 }
 
-fn at_least_revision(item: &VaultItem, expected: &str) -> bool {
-    use chrono::DateTime;
-
-    let Some(actual) = item.updated_at.as_deref() else {
-        return false;
-    };
-    if actual == expected {
-        return true;
-    }
-    match (
-        DateTime::parse_from_rfc3339(actual),
-        DateTime::parse_from_rfc3339(expected),
-    ) {
-        (Ok(actual), Ok(expected)) => actual >= expected,
-        _ => false,
-    }
+fn at_least_revision(item: &VaultItem, expected: &DateTime<FixedOffset>) -> bool {
+    item.updated_at
+        .as_deref()
+        .and_then(|revision| DateTime::parse_from_rfc3339(revision).ok())
+        .is_some_and(|actual| actual >= *expected)
 }
 
 /// A successful sync can reconcile pending edits if the new list contains the
@@ -596,7 +593,7 @@ pub(crate) fn snapshot_after_sync(filter: VaultFilterInput) -> VaultSnapshotView
         pending.revisions.retain(|id, revision| {
             !cache.item(id).is_some_and(|item| {
                 revision
-                    .as_deref()
+                    .as_ref()
                     .is_none_or(|expected| at_least_revision(item, expected))
             })
         });
@@ -622,10 +619,13 @@ pub(crate) fn read_current_item(cipher_id: &str) -> Option<VaultItem> {
 /// from the cache, so reopening the editor shows stale fields and a consecutive
 /// edit can overwrite what the first one saved.
 pub(crate) fn refresh_cached_item(cipher_id: &str, saved_revision: &str) -> bool {
+    let Ok(revision) = DateTime::parse_from_rfc3339(saved_revision) else {
+        return false;
+    };
     let Some(item) = read_current_item(cipher_id) else {
         return false;
     };
-    if !at_least_revision(&item, saved_revision) {
+    if !at_least_revision(&item, &revision) {
         return false;
     }
     let reprompt = item

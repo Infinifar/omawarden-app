@@ -2518,43 +2518,50 @@ function mutationTypeFor(category: ItemCategory): string {
   }
 }
 
-/** Toggles the selected item's favorite flag, then refreshes the row. */
+const SAVED_NEEDS_SYNC_MESSAGE = "Saved on the server. Sync the vault before editing this item again.";
+
+/** Toggles the selected item's favorite flag and refreshes its open inspector. */
 export function toggleFavorite(): void {
   const cipher = mutableCipher();
-  if (!cipher) {
+  if (!cipher || phase() !== "unlocked") {
     return;
   }
+  const sessionGeneration = vaultSessionGeneration;
   const previous = cipher.favorite;
   const nextFavorite = !previous;
   // Flip the row and inspector locally first: the press must show at once, even
-  // when the daemon's cached list still holds the old flag. The mutation runs in
-  // the background and only reports a toast when it fails.
+  // when the daemon's cached list still holds the old flag.
   patchRawItem(cipher.id, { favorite: nextFavorite });
   patchInspectorFavorite(cipher.id, nextFavorite);
   keepSelectionOn(cipher.id);
 
   const next: CipherMutationInput = {
     cipherType: mutationTypeFor(cipher.category),
-    name: cipher.title,
     favorite: nextFavorite,
   };
   defer(() => {
+    if (sessionGeneration !== vaultSessionGeneration) return;
     const outcome = OmawardenBridge.mutateCipher(next, cipher.id);
-    if (outcome.ok) {
-      return;
+    const selectedId = selectedCipher()?.id;
+    if (!outcome.ok) {
+      // Roll back only if this toggle still owns the displayed value. The
+      // rollback can reorder the rows, so keep the user's current selection.
+      const row = rawItems().find((row) => row.id === cipher.id);
+      if (row?.favorite === nextFavorite) {
+        patchRawItem(cipher.id, { favorite: previous });
+        patchInspectorFavorite(cipher.id, previous);
+        if (selectedId) keepSelectionOn(selectedId);
+      }
+      notify(outcome.error ?? "Could not toggle favorite.", "error");
+    } else if (outcome.outcome === "saved_needs_sync") {
+      notify(SAVED_NEEDS_SYNC_MESSAGE, "info");
     }
-    // Roll back only if this toggle is still the one on screen; a newer press
-    // owns the row now.
-    rawItems.update((rows) =>
-      rows.map((row) =>
-        row.id === cipher.id && row.favorite === nextFavorite
-          ? { ...row, favorite: previous }
-          : row,
-      ),
-    );
-    patchInspectorFavorite(cipher.id, previous);
-    keepSelectionOn(cipher.id);
-    notify(outcome.error ?? "Could not toggle favorite.", "error");
+    if (
+      selectedId === cipher.id && inspector()?.id === cipher.id &&
+      (outcome.ok || outcome.outcome === "unknown")
+    ) {
+      refreshInspector();
+    }
   });
 }
 
@@ -3541,6 +3548,9 @@ export function submitCipherForm(input: CipherMutationInput, id: string | null):
         cipherFormOutcome.set(outcome);
       }
       if (!outcome.ok) {
+        if (outcome.outcome === "unknown" && id !== null && selectedCipher()?.id === id && inspector()?.id === id) {
+          refreshInspector();
+        }
         notify(outcome.error ?? "Could not save the item.", "error");
         return;
       }
@@ -3567,7 +3577,7 @@ export function submitCipherForm(input: CipherMutationInput, id: string | null):
         keepSelectionOn(selectedId);
       }
       if (outcome.outcome === "saved_needs_sync") {
-        notify("Saved on the server. Sync the vault before editing this item again.", "info");
+        notify(SAVED_NEEDS_SYNC_MESSAGE, "info");
       } else {
         notify(outcome.outcome || (id ? "Item saved." : "Item created."), "success");
       }

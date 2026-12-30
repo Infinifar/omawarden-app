@@ -494,6 +494,26 @@ test("a daemon lock cancels a queued edit", async () => {
 });
 
 
+test("a daemon lock cancels a queued favorite toggle", async () => {
+  const app = await openMockWithClock({ phase: "unlocked", items: [LOGIN_ITEM] });
+  const clock = app.clock!;
+  clock.pause();
+  await clock.runFor(1980);
+  await app.press("id:cipher-row-login1");
+  await app.press("id:toggle-favorite");
+  expect(app.shows("id:cipher-favorite-login1")).toBe(false);
+  OmawardenBridge.configureMockState(JSON.stringify({ phase: "locked", items: [LOGIN_ITEM] }));
+  await clock.runFor(100);
+  expect(app.shows("id:auth-view-locked")).toBe(true);
+
+  await app.type("id:unlock-password", "master-password");
+  await app.press("id:unlock-submit");
+  await clock.runFor(100);
+  expect(app.shows("id:vault-workspace")).toBe(true);
+  expect(app.shows("id:cipher-favorite-login1")).toBe(true);
+});
+
+
 test("cards and identities hide authoring when cipher_mutation_v3 is absent and remain deletable", async () => {
   const app = await openMock({
     phase: "unlocked",
