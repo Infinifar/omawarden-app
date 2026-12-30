@@ -91,11 +91,11 @@ already-visible window off.
 
 ## CLI Window Commands
 
-The app accepts optional window-control flags (`--toggle`, `--show`, `--hide`)
-so external launchers, window-manager keybinds, and scripts can drive the main
-window without going through the tray icon. Unknown flags are ignored; if more
-than one valid flag is passed, the last valid flag wins; no valid flag defaults
-to reopen behavior.
+The app accepts optional window-control flags (`--toggle`, `--show`, `--hide`,
+`--tray`) so external launchers, window-manager keybinds, and scripts can drive
+the main window without going through the tray icon. Unknown flags are ignored;
+if more than one valid flag is passed, the last valid flag wins; no valid flag
+defaults to reopen behavior.
 
 ### Running Instance (`singleInstance: true`)
 
@@ -107,11 +107,12 @@ and exits:
 | `--toggle` | Hides the main window if visible; brings it forward with `focus()` if hidden. |
 | `--show` | Brings the main window forward with `focus()`, never hiding an already-visible window. |
 | `--hide` | Hides the main window to the tray if visible; no-op if already hidden. |
+| `--tray` | Hides the main window to the tray if visible; no-op if already hidden. |
 | _(none or unknown)_ | Reopens and focuses the main window without hiding it. |
 
-Explicit `--toggle`, `--show`, and `--hide` commands suppress the paired OS
-`reopen` event regardless of delivery order, preventing a brief focus flash when
-hiding or toggling off.
+Explicit `--toggle`, `--show`, `--hide`, and `--tray` commands suppress the
+paired OS `reopen` event regardless of delivery order, preventing a brief focus
+flash when hiding or toggling off.
 
 ### Cold Start (No Running Instance)
 
@@ -120,6 +121,8 @@ When no instance is running:
 - `Omawarden --hide` exits immediately via `Application.quit()` before mounting
   the main window or installing the tray icon, without flashing a window or
   leaving a background process.
+- `Omawarden --tray` starts the app, installs the tray icon, and hides the main
+  window to the tray as soon as it is created.
 - `Omawarden --toggle`, `Omawarden --show`, no arguments, or unknown arguments
   start normally and present the main window.
 
@@ -143,12 +146,14 @@ To toggle the main window from a Hyprland keybind, bind `exec` to
 `Omawarden --toggle` in `hyprland.conf`:
 
 ```ini
+exec-once = Omawarden --tray
 bind = SUPER SHIFT, P, exec, Omawarden --toggle
 ```
 
-If Omawarden is not running yet, the first press launches it and shows the main
-window; subsequent presses hide or focus the existing window without starting a
-second instance.
+`exec-once = Omawarden --tray` keeps the tray icon ready in the background
+without opening a window at login. If Omawarden is not running yet, the first
+press of `Omawarden --toggle` launches it and shows the main window; subsequent
+presses hide or focus the existing window without starting a second instance.
 
 ## Test Boundary
 

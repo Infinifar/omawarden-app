@@ -5,6 +5,7 @@ import {
   applyWindowCommand,
   bindApplicationWindowCommands,
   bindCloseToTray,
+  bindStartHidden,
   configureWindowTitleBar,
   handleColdLaunch,
   hideWindow,
@@ -166,9 +167,11 @@ test("parseWindowCommand parses --toggle, --show, --hide, ignores unknown args, 
   expect(parseWindowCommand(["--toggle"])).toBe("toggle");
   expect(parseWindowCommand(["--show"])).toBe("show");
   expect(parseWindowCommand(["--hide"])).toBe("hide");
+  expect(parseWindowCommand(["--tray"])).toBe("tray");
   expect(parseWindowCommand(["--hide", "--toggle"])).toBe("toggle");
   expect(parseWindowCommand(["--toggle", "--unknown", "--show", "extra"])).toBe("show");
   expect(parseWindowCommand(["--show", "--hide", "--bogus"])).toBe("hide");
+  expect(parseWindowCommand(["--show", "--tray"])).toBe("tray");
 });
 
 test("applyWindowCommand executes toggle, show, hide, and reopen with safe no-ops", () => {
@@ -197,6 +200,12 @@ test("applyWindowCommand executes toggle, show, hide, and reopen with safe no-op
   // --hide on a platform-reported hidden window is a no-op.
   const hidden = fakeWindow(false);
   applyWindowCommand("hide", hidden.win);
+  expect(hidden.calls).toEqual([]);
+
+  // --tray hides a visible window and is a no-op when already hidden.
+  applyWindowCommand("tray", visible.win);
+  expect(visible.calls).toEqual(["hide", "focus", "hide", "focus", "focus", "hide"]);
+  applyWindowCommand("tray", hidden.win);
   expect(hidden.calls).toEqual([]);
 
   // reopen focuses a hidden window and keeps a visible window focused.
@@ -341,4 +350,32 @@ test("handleColdLaunch quits before starting on --hide and starts normally for -
   expect(runCase([])).toEqual({ started: true, events: ["start"] });
   expect(runCase(["--unknown", "value"])).toEqual({ started: true, events: ["start"] });
   expect(runCase(["--hide", "--toggle"])).toEqual({ started: true, events: ["start"] });
+});
+
+test("handleColdLaunch with --tray starts the app and hides the main window when it appears", () => {
+  const winSignal = signal<TrayWindow | null>(null);
+  const events: string[] = [];
+  const app: ColdLaunchApp = {
+    launch: () => ({ args: ["--tray"] }),
+    quit: () => events.push("quit"),
+  };
+
+  const started = handleColdLaunch(app, () => {
+    events.push("start");
+    bindStartHidden(() => winSignal());
+  });
+  expect(started).toBe(true);
+  expect(events).toEqual(["start"]);
+
+  const first = fakeWindow(true);
+  expect(isWindowVisible(first.win)).toBe(false);
+  winSignal.set(first.win);
+  expect(first.calls).toEqual(["hide"]);
+
+  // Disarmed after the first window is hidden.
+  const second = fakeWindow(true);
+  reopenWindow(second.win);
+  second.calls.length = 0;
+  winSignal.set(second.win);
+  expect(second.calls).toEqual([]);
 });

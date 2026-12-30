@@ -28,12 +28,13 @@ export function configureWindowTitleBar(win: TitleBarWindow | null, os: string):
 }
 
 /** Window action requested by a CLI launch or OS reopen. */
-export type WindowCommand = "toggle" | "show" | "hide" | "reopen";
+export type WindowCommand = "toggle" | "show" | "hide" | "tray" | "reopen";
 
 const WINDOW_COMMAND_FLAGS: Record<string, WindowCommand> = {
   "--toggle": "toggle",
   "--show": "show",
   "--hide": "hide",
+  "--tray": "tray",
 };
 
 /**
@@ -58,22 +59,51 @@ export interface ColdLaunchApp {
   quit(): void;
 }
 
+let startHiddenOnFirstWindow = false;
+
 /**
  * Handles a cold launch before the tray is installed or the root UI is mounted.
  * Cold-starting with `--hide` quits immediately without mounting or installing
- * the tray; `--toggle`, `--show`, no arguments, and unknown arguments proceed
- * by running `onStart`. Returns `true` when the app continues launching.
+ * the tray; `--tray` starts with the main window hidden to the tray; `--toggle`,
+ * `--show`, no arguments, and unknown arguments proceed by running `onStart`.
+ * Returns `true` when the app continues launching.
  */
 export function handleColdLaunch(
   app: ColdLaunchApp,
   onStart: () => void,
 ): boolean {
-  if (parseWindowCommand(app.launch().args) === "hide") {
+  const command = parseWindowCommand(app.launch().args);
+  if (command === "hide") {
+    startHiddenOnFirstWindow = false;
     app.quit();
     return false;
   }
+  startHiddenOnFirstWindow = command === "tray";
+  if (startHiddenOnFirstWindow) {
+    hiddenByApp.set(true);
+  }
   onStart();
   return true;
+}
+
+/**
+ * Hides the main window as soon as it appears when the app was cold-launched
+ * with `--tray`, then disarms itself so later windows are unaffected.
+ */
+export function bindStartHidden(
+  getWindow: () => Pick<TrayWindow, "hide"> | null,
+): void {
+  effect(() => {
+    if (!startHiddenOnFirstWindow) {
+      return;
+    }
+    const win = getWindow();
+    if (!win) {
+      return;
+    }
+    startHiddenOnFirstWindow = false;
+    win.hide();
+  });
 }
 
 /**
@@ -146,6 +176,7 @@ export function applyWindowCommand(
       toggleWindow(win, hidden);
       return;
     case "hide":
+    case "tray":
       if (isWindowVisible(win, hidden)) {
         hideWindow(win);
       }
@@ -292,6 +323,9 @@ export function installTray(): void {
   // unsubscribe with the enclosing reactive owner, so sharing the tray effect
   // caused the first `phase`/`state` update to unregister `closePress`.
   bindCloseToTray(mainWindow);
+
+  // If cold-launched with `--tray`, hide the main window once it appears.
+  bindStartHidden(mainWindow);
 
   // Configure a hidden title bar on macOS only; Linux stays on the default.
   effect(() => {
