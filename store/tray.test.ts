@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import type { MenuItem, TrayOptions } from "nsh/desktop";
 import type { AppPhase, SshPromptView } from "omawarden-app/native";
-import appIcon from "../assets/icon.svg";
+import trayIcon from "../assets/tray-icon.png";
 import { buildTrayOptions, type TrayContext, type TrayHandlers } from "./tray";
 
 type TrayMenuItem = Exclude<MenuItem, { type: "separator" }>;
@@ -60,7 +60,12 @@ test("the tray shows the app icon in every state", () => {
     context("unlocked"),
     context("unlocked", { sshPrompt: prompt }),
   ]) {
-    expect(buildTrayOptions(state, handlers).icon).toBe(appIcon);
+    const icon = buildTrayOptions(state, handlers).icon;
+    expect(icon).toBe(trayIcon);
+    // NSH 0.10.1 masks SVG tray icons to monochrome white on Linux StatusNotifierItem.
+    expect(typeof icon === "object" && icon !== null && "url" in icon ? icon.url : "").toMatch(
+      /\.png$/,
+    );
   }
 });
 
