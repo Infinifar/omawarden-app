@@ -73,6 +73,10 @@ check_channel() {
       echo "::error::[$channel] pkgver must not contain hyphens: $pkgver"
       exit 1
     fi
+    if [ "$channel" = "dev" ] && ! [[ "$pkgver" =~ ^${BASE_VERSION//./\\.}\.dev\.[0-9]{8}\.[0-9]{4}$ ]]; then
+      echo "::error::[$channel] expected dev pkgver ${BASE_VERSION}.dev.YYYYMMDD.HHMM, got $pkgver"
+      exit 1
+    fi
     for dep in "${depends[@]:-}"; do
       if [ "$dep" = "polkit" ]; then
         echo "::error::[$channel] polkit must not be in depends; list it under optdepends for Quick Unlock"

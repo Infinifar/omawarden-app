@@ -4,7 +4,7 @@
 #   mise run test
 #   mise run run -- --window-size 1440x960
 #   mise run gpui -- --window-size 1440x960
-#   mise run package -- --icon assets/icon.png
+#   mise run package -- --icon assets/icon.svg
 #
 # Extra arguments are appended to `nsh run`, `nsh dev`, `nsh check`,
 # `nsh test` and `nsh build`. The packaging tasks forward them too.
