@@ -387,6 +387,20 @@ _Avoid_: Menu Bar Icon, Notification Area
 Dismissing the main window without ending the app. The vault session and the
 daemon keep running, and the `Tray Icon` remains the way back.
 
+## Window Toggle
+
+Alternating the main window between visible and hidden states: hiding it to the
+tray when it is on screen, or bringing it forward and giving it keyboard focus
+when it is hidden. Triggered by the `Tray Icon` or an explicit toggle command,
+never by `Reopen`.
+
+## Reopen
+
+A request from the operating system or a subsequent launch asking the running
+app to show itself — such as clicking the macOS Dock icon or launching the app
+again without an explicit window command. `Reopen` always brings the main
+window forward and focuses it, and never hides an already-visible window.
+
 ## Tray Attention State
 
 The condition in which the vault is unlocked while an SSH signing request is
