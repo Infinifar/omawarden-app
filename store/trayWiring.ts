@@ -76,11 +76,6 @@ export function handleColdLaunch(
   return true;
 }
 
-/** The part of `Application` that delivers OS reopen requests. */
-export interface ReopenSource {
-  on(event: "reopen", listener: () => void): () => void;
-}
-
 /**
  * Tracks when this app explicitly hid the main window (close-to-tray or tray
  * toggle). On Linux GTK 4 / Wayland (e.g. Hyprland), `win.state()?.visible`
@@ -181,24 +176,17 @@ export function bindApplicationWindowCommands(
   let suppressReopenTimer: ReturnType<typeof setTimeout> | null = null;
   let suppressNextReopen = false;
 
-  const clearPendingReopen = () => {
-    if (pendingReopenTimer !== null) {
-      clearTimeout(pendingReopenTimer);
-      pendingReopenTimer = null;
+  const clearTimer = (timer: ReturnType<typeof setTimeout> | null): null => {
+    if (timer !== null) {
+      clearTimeout(timer);
     }
-  };
-
-  const clearSuppressTimer = () => {
-    if (suppressReopenTimer !== null) {
-      clearTimeout(suppressReopenTimer);
-      suppressReopenTimer = null;
-    }
+    return null;
   };
 
   const stopReopen = app.on("reopen", () => {
     if (suppressNextReopen) {
       suppressNextReopen = false;
-      clearSuppressTimer();
+      suppressReopenTimer = clearTimer(suppressReopenTimer);
       return;
     }
     if (pendingReopenTimer === null) {
@@ -211,10 +199,10 @@ export function bindApplicationWindowCommands(
 
   const stopSecondInstance = app.on("secondInstance", ({ args }) => {
     const command = parseWindowCommand(args);
-    clearPendingReopen();
+    pendingReopenTimer = clearTimer(pendingReopenTimer);
     if (command !== "reopen") {
       suppressNextReopen = true;
-      clearSuppressTimer();
+      suppressReopenTimer = clearTimer(suppressReopenTimer);
       suppressReopenTimer = setTimeout(() => {
         suppressReopenTimer = null;
         suppressNextReopen = false;
@@ -224,22 +212,12 @@ export function bindApplicationWindowCommands(
   });
 
   return () => {
-    clearPendingReopen();
-    clearSuppressTimer();
+    pendingReopenTimer = clearTimer(pendingReopenTimer);
+    suppressReopenTimer = clearTimer(suppressReopenTimer);
     suppressNextReopen = false;
     stopReopen();
     stopSecondInstance();
   };
-}
-
-/**
- * Subscribes once to OS `reopen` requests and focuses the current main window.
- */
-export function bindReopen(
-  app: ReopenSource,
-  getWindow: () => TrayWindow | null,
-): () => void {
-  return app.on("reopen", () => reopenWindow(getWindow()));
 }
 
 /** The part of a window that reports user close presses (`closeOnPress: false`). */

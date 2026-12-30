@@ -5,7 +5,6 @@ import {
   applyWindowCommand,
   bindApplicationWindowCommands,
   bindCloseToTray,
-  bindReopen,
   configureWindowTitleBar,
   handleColdLaunch,
   hideWindow,
@@ -17,7 +16,6 @@ import {
   type ApplicationWindowSource,
   type ClosePressWindow,
   type ColdLaunchApp,
-  type ReopenSource,
   type TitleBarWindow,
   type TrayWindow,
 } from "./trayWiring";
@@ -84,30 +82,6 @@ test("reopening always focuses the window, whether hidden or already visible", (
 
   // A missing main window is a safe no-op.
   reopenWindow(null);
-});
-
-test("bindReopen forwards OS reopen events to the current main window", () => {
-  let listener: (() => void) | null = null;
-  let unsubscribed = false;
-  const fakeApp: ReopenSource = {
-    on: (_event, cb) => {
-      listener = cb;
-      return () => {
-        unsubscribed = true;
-        listener = null;
-      };
-    },
-  };
-
-  const hidden = fakeWindow(false);
-  const stop = bindReopen(fakeApp, () => hidden.win);
-  expect(listener).not.toBeNull();
-
-  listener!();
-  expect(hidden.calls).toEqual(["focus"]);
-
-  stop();
-  expect(unsubscribed).toBe(true);
 });
 
 test("bindCloseToTray survives unrelated tray state updates and rebinds on window reopen", () => {
