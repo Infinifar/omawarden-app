@@ -1,4 +1,4 @@
-import appIcon from "../assets/icon.png";
+import appIcon from "../assets/icon.svg";
 import type { MenuItem, TrayOptions } from "nsh/desktop";
 import type { AppPhase, SshPromptView } from "omawarden-app/native";
 

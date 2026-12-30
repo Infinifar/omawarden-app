@@ -1,7 +1,7 @@
 import { expect, test } from "nsh/test";
 import type { MenuItem, TrayOptions } from "nsh/desktop";
 import type { AppPhase, SshPromptView } from "omawarden-app/native";
-import appIcon from "../assets/icon.png";
+import appIcon from "../assets/icon.svg";
 import { buildTrayOptions, type TrayContext, type TrayHandlers } from "./tray";
 
 type TrayMenuItem = Exclude<MenuItem, { type: "separator" }>;

@@ -193,12 +193,12 @@ Extra arguments are forwarded, for example:
 
 ```sh
 mise run run -- --window-size 1440x960
-mise run package -- --icon /path/to/icon.png
+mise run package -- --icon /path/to/icon.svg
 OUT=dist mise run package
 ```
 
-The app icon is declared in `nsh.json` (`"icon": "assets/icon.png"`), so packaging uses
-`assets/icon.png` by default; `--icon` overrides it for a one-off package.
+The app icon is declared in `nsh.json` (`"icon": "assets/icon.svg"`), so packaging uses
+`assets/icon.svg` by default; `--icon` overrides it for a one-off package.
 
 ### Before pushing
 
@@ -352,7 +352,7 @@ open .nsh/out/Omawarden.app        # macOS
 
 ```text
 App.tsx              app entry and view routing
-assets/icon.png      packaged app icon (1024×1024 PNG)
+assets/icon.svg      packaged app icon (scalable SVG)
 components/          TSX views, modals, and controls
 store/appStore.ts    signals, actions, and bridge calls
 theme/               Tokyo Night / Catppuccin palettes
