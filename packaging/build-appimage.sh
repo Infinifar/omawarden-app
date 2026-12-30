@@ -88,6 +88,7 @@ if [ -n "$ICON_PNG" ]; then
   install -m 644 "$ICON_PNG" "$APPDIR/usr/share/icons/hicolor/1024x1024/apps/$ICON_NAME.png"
 else
   install -m 644 "$ICON_SVG" "$APPDIR/$ICON_NAME.svg"
+  install -m 644 "$ICON_SVG" "$APPDIR/.DirIcon"
 fi
 
 cat > "$APPDIR/AppRun" <<EOF

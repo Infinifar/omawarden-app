@@ -53,6 +53,9 @@ function menuLabels(options: TrayOptions): string[] {
 
 test("the tray shows the app icon in every state", () => {
   for (const state of [
+    context("dependencyCheck"),
+    context("login"),
+    context("twoFactor"),
     context("locked"),
     context("unlocked"),
     context("unlocked", { sshPrompt: prompt }),
