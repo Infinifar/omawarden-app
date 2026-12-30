@@ -125,8 +125,14 @@ package() {
 
   install -Dm644 "\${appdir}/com.icyleaf.omawarden.desktop" \
     "\${pkgdir}/usr/share/applications/com.icyleaf.omawarden.desktop"
-  install -Dm644 "\${appdir}/com.icyleaf.omawarden.png" \
-    "\${pkgdir}/usr/share/icons/hicolor/1024x1024/apps/com.icyleaf.omawarden.png"
+  if [ -f "\${appdir}/com.icyleaf.omawarden.svg" ]; then
+    install -Dm644 "\${appdir}/com.icyleaf.omawarden.svg" \
+      "\${pkgdir}/usr/share/icons/hicolor/scalable/apps/com.icyleaf.omawarden.svg"
+  fi
+  if [ -f "\${appdir}/com.icyleaf.omawarden.png" ]; then
+    install -Dm644 "\${appdir}/com.icyleaf.omawarden.png" \
+      "\${pkgdir}/usr/share/icons/hicolor/1024x1024/apps/com.icyleaf.omawarden.png"
+  fi
   # The polkit action belongs to the daemon, which is its subject, and
   # omawarden-bin already installs it. Installing it here too makes pacman
   # abort with a conflicting-files error.
